@@ -10,26 +10,34 @@
 // step through them on the OLED, and the "csv" serial command downloads them
 // (tools/download.html does that from a browser).
 //
+// Calibration (car test) runs on the gun: hold both buttons for 2 s. The factor
+// is saved in EEPROM and survives power-off. See README "Calibration".
+//
 // Libraries (only if USE_OLED): Adafruit_SSD1306, Adafruit_GFX.
 
 #include "doppler_dsp.h"
 #include "pitch_history.h"
+#include "calibration.h"
+#include <EEPROM.h>
 
 // ---------------- Options ----------------
 #define USE_OLED      1   // 128x64 SSD1306 I2C display (SDA 18, SCL 19, addr 0x3C)
 #define SHOW_KMH      0   // 1 = display km/h instead of mph
 #define PRINT_FRAMES  0   // 1 = print every frame detection (for tuning gain/threshold)
 #define PRINT_LEVELS  0   // 1 = print ADC min/max/mean once a second (check bias & clipping)
-#define CAL_MODE      0   // 1 = calibration: show the average speed of a steady target (car test)
 
-// Calibration: true speed / speed shown in CAL_MODE with this set to 1.0. See README.
+// Used only until a calibration has been saved on the gun (hold both buttons).
 #define CALIBRATION   1.000f
 
 // Buttons: momentary, between the pin and GND (internal pull-ups).
 constexpr int kBtnPrev = 2;      // left:  older pitch;  hold = session summary
 constexpr int kBtnNext = 3;      // right: newer pitch;  hold = back to live
+                                 // both held 2 s: enter / leave calibration
 constexpr int kHistorySize = 50; // pitches kept until power-off
 constexpr uint32_t kLongPressMs = 700;
+constexpr uint32_t kRepeatMs = 200;        // auto-repeat while held (speed entry)
+constexpr uint32_t kChordMs = 2000;        // both buttons
+constexpr uint32_t kToastMs = 2500;        // how long one-off messages stay up
 constexpr uint32_t kBrowseTimeoutMs = 30000;   // drop back to live after this long idle
 
 #if USE_OLED
@@ -45,9 +53,10 @@ static volatile uint16_t ring[kRing];
 static volatile uint32_t writeCount = 0;
 
 IntervalTimer sampler;
-radar::Config cfg;
+radar::Config cfg;                 // normal (pitch) settings
 radar::SpeedEstimator est;
 radar::PitchTracker tracker;
+radar::Calibrator calibrator;
 
 static float frame[radar::kN];
 static uint32_t nextEnd = radar::kN;             // writeCount at which next frame is complete
@@ -60,29 +69,53 @@ void sampleIsr() {
   writeCount = writeCount + 1;
 }
 
-[[maybe_unused]] static float toDisplayUnits(float mph) { return SHOW_KMH ? mph * 1.609344f : mph; }
-[[maybe_unused]] static const char* unitName() { return SHOW_KMH ? "km/h" : "mph"; }
+static float toDisplayUnits(float mph) { return SHOW_KMH ? mph * 1.609344f : mph; }
+static const char* unitName() { return SHOW_KMH ? "km/h" : "mph"; }
 
+// Large text fits 10 characters per line; longer messages wrap at a space.
 static void showMessage(const char* msg) {
 #if USE_OLED
   oled.clearDisplay();
   oled.setTextSize(2);
   oled.setTextColor(SSD1306_WHITE);
-  oled.setCursor(0, 24);
-  oled.print(msg);
+  const size_t len = strlen(msg);
+  const char* split = nullptr;
+  if (len > 10)
+    for (const char* p = msg; *p && p - msg <= 10; ++p) if (*p == ' ') split = p;
+  if (split) {
+    char first[12];
+    snprintf(first, sizeof first, "%.*s", (int)(split - msg), msg);
+    oled.setCursor(0, 14);
+    oled.print(first);
+    oled.setCursor(0, 36);
+    oled.print(split + 1);
+  } else {
+    oled.setCursor(0, 24);
+    oled.print(msg);
+  }
   oled.display();
 #endif
   Serial.println(msg);
 }
 
-#if !CAL_MODE
 // ---------------- Pitch history and screens ----------------
 radar::PitchHistory<kHistorySize> history;
 
-enum class Screen { Live, Browse, Summary };
+enum class Screen { Live, Browse, Summary, CalMeasure, CalEnter };
 static Screen screen = Screen::Live;
 static int browseIdx = 0;                 // 0 = newest
 static uint32_t lastButtonMs = 0;
+static uint32_t toastUntil = 0;           // a one-off message is showing until then
+static float calEntry = 0.0f;             // GPS speed being entered, display units
+static char calStatus[24] = "";           // bottom line on the measure screen
+
+static bool inCalibration() { return screen == Screen::CalMeasure || screen == Screen::CalEnter; }
+static float fromDisplayUnits(float v) { return SHOW_KMH ? v / 1.609344f : v; }
+
+static void toast(const char* msg) {
+  showMessage(msg);
+  toastUntil = millis() + kToastMs;
+}
 
 static void formatAgo(uint32_t ms, char* out, size_t n) {
   const uint32_t s = ms / 1000;
@@ -128,6 +161,43 @@ static void render() {
              history.size() - browseIdx, history.size());
     snprintf(bottom, sizeof bottom, "%s  %s", unitName(), ago);
     drawSpeed(r.mph, top, bottom);
+  } else if (screen == Screen::CalMeasure) {
+    snprintf(top, sizeof top, "CALIBRATE  runs %d", calibrator.runs());
+    if (calibrator.inRun()) {
+      drawSpeed(calibrator.runningMph(), top, "tracking...");
+    } else if (calibrator.runs()) {
+      drawSpeed(calibrator.measuredMph(), top, calStatus[0] ? calStatus : "> enter GPS speed");
+    } else {
+      oled.clearDisplay();
+      oled.setTextColor(SSD1306_WHITE);
+      oled.setTextSize(1);
+      oled.setCursor(0, 0);
+      oled.print(top);
+      oled.setCursor(0, 16);
+      oled.print("Drive past at a");
+      oled.setCursor(0, 26);
+      oled.print("steady speed.");
+      oled.setCursor(0, 44);
+      oled.print(calStatus[0] ? calStatus : "Hold both = cancel");
+      oled.display();
+    }
+  } else if (screen == Screen::CalEnter) {
+    snprintf(top, sizeof top, "GPS SPEED (%s)", unitName());
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE);
+    oled.setTextSize(1);
+    oled.setCursor(0, 0);
+    oled.print(top);
+    char buf[8];
+    snprintf(buf, sizeof buf, "%.1f", calEntry);
+    oled.setTextSize(4);
+    int16_t x = (128 - (int16_t)strlen(buf) * 24) / 2;
+    oled.setCursor(x < 0 ? 0 : x, 14);
+    oled.print(buf);
+    oled.setTextSize(1);
+    oled.setCursor(0, 56);
+    oled.print("-/+  hold both = save");
+    oled.display();
   } else {
     oled.clearDisplay();
     oled.setTextColor(SSD1306_WHITE);
@@ -163,36 +233,169 @@ static void recordPitch(const radar::Pitch& p) {
   render();
 }
 
+// ---------------- Calibration storage ----------------
+struct StoredCal { uint32_t magic; float factor; };
+constexpr uint32_t kCalMagic = 0x31434752;     // "RGC1"
+
+static void applyCalibration(float f) {
+  cfg.calibration = f;
+  est.begin(cfg);
+  tracker.begin(cfg);
+}
+
+static float loadCalibration() {
+  StoredCal c;
+  EEPROM.get(0, c);
+  if (c.magic == kCalMagic && radar::Calibrator::plausible(c.factor)) return c.factor;
+  return CALIBRATION;
+}
+
+static void saveCalibration(float f) {
+  const StoredCal c{kCalMagic, f};
+  EEPROM.put(0, c);
+}
+
+// ---------------- Calibration screens ----------------
+static void enterCalibration() {
+  radar::Config c = cfg;
+  c.maxEventMs = 600000.0f;    // a car at steady speed is one long tone: don't discard it,
+  c.noiseAlpha = 0.002f;       // and don't let the noise floor learn it as it approaches
+  c.minMph = 10.0f;
+  est.begin(c);
+  calibrator.begin(cfg.calibration);
+  calStatus[0] = 0;
+  screen = Screen::CalMeasure;
+  Serial.printf("Calibration: current factor %.4f. Drive past at a steady speed.\n", (double)cfg.calibration);
+  render();
+}
+
+static void leaveCalibration(const char* msg) {
+  applyCalibration(cfg.calibration);           // back to pitch settings
+  screen = Screen::Live;
+  toast(msg);
+}
+
+static void calibrationFrame(const radar::Detection& d) {
+  const bool wasInRun = calibrator.inRun();
+  const radar::Calibrator::Result r = calibrator.feed(d);
+  if (r == radar::Calibrator::None) {
+    static uint32_t lastDraw = 0;               // redraw the running speed ~3x a second
+    if (calibrator.inRun() && (!wasInRun || millis() - lastDraw > 300)) { lastDraw = millis(); render(); }
+    return;
+  }
+  const float shown = toDisplayUnits(calibrator.lastRunMph());
+  if (r == radar::Calibrator::RunAccepted) {
+    snprintf(calStatus, sizeof calStatus, "run %.2f  > GPS", shown);
+    Serial.printf("CAL RUN %d: %.3f %s (misfit %.2f, %d frames, offset %.1f m)\n", calibrator.runs(), shown,
+                  unitName(), calibrator.lastSpread(), calibrator.lastFrames(), calibrator.lastOffsetM());
+  } else {
+    snprintf(calStatus, sizeof calStatus, "%s, try again",
+             r == radar::Calibrator::RunTooShort ? "too short" : "not steady");
+    Serial.printf("CAL RUN rejected: %s (%d frames, misfit %.2f)\n",
+                  r == radar::Calibrator::RunTooShort ? "too short" : "speed not steady",
+                  calibrator.lastFrames(), calibrator.lastSpread());
+  }
+  render();
+}
+
+static void calibrationButtons(int prev, int next);   // defined after Button
+
 // ---------------- Buttons ----------------
 struct Button {
   int pin;
-  bool down = false, rawLast = false, longFired = false;
-  uint32_t changedMs = 0, pressedMs = 0;
-  enum Event { None, Short, Long };
+  bool down = false, rawLast = false, longFired = false, chorded = false;
+  uint32_t changedMs = 0, pressedMs = 0, repeatMs = 0;
+  enum Event { None, Short, Long, Repeat };
 
   Event poll(uint32_t now) {
     const bool raw = digitalRead(pin) == LOW;
     if (raw != rawLast) { rawLast = raw; changedMs = now; }
-    if (now - changedMs < 20 || raw == down) {           // 20 ms debounce
-      if (down && !longFired && now - pressedMs >= kLongPressMs) { longFired = true; return Long; }
-      return None;
+    if (now - changedMs >= 20 && raw != down) {          // 20 ms debounce
+      down = raw;
+      if (down) { pressedMs = now; longFired = chorded = false; return None; }
+      return (longFired || chorded) ? None : Short;      // short press fires on release
     }
-    down = raw;
-    if (down) { pressedMs = now; longFired = false; return None; }
-    return longFired ? None : Short;                     // short press fires on release
+    if (!down || chorded) return None;
+    if (!longFired && now - pressedMs >= kLongPressMs) { longFired = true; repeatMs = now; return Long; }
+    if (longFired && now - repeatMs >= kRepeatMs) { repeatMs = now; return Repeat; }
+    return None;
   }
 };
 static Button btnPrev{kBtnPrev}, btnNext{kBtnNext};
 
+static void calibrationButtons(int prev, int next) {
+  if (screen == Screen::CalMeasure) {
+    if (next == Button::Short && calibrator.runs() && !calibrator.inRun()) {
+      calEntry = roundf(toDisplayUnits(calibrator.measuredMph()) * 10.0f) / 10.0f;
+      screen = Screen::CalEnter;
+    } else if (prev == Button::Short && calibrator.runs()) {
+      calibrator.undoLastRun();
+      snprintf(calStatus, sizeof calStatus, "last run removed");
+    } else {
+      return;
+    }
+  } else {                                               // CalEnter: adjust the GPS speed
+    float step = 0.0f;
+    if (prev == Button::Short) step = -0.1f;
+    else if (next == Button::Short) step = 0.1f;
+    else if (prev == Button::Long || prev == Button::Repeat) step = -1.0f;
+    else if (next == Button::Long || next == Button::Repeat) step = 1.0f;
+    if (step == 0.0f) return;
+    calEntry = roundf((calEntry + step) * 10.0f) / 10.0f;
+    if (calEntry < 5.0f) calEntry = 5.0f;
+    if (calEntry > 150.0f) calEntry = 150.0f;
+  }
+  render();
+}
+
+// Both buttons held kChordMs: enter calibration, or leave it (saving if a speed was entered).
+static void onChord() {
+  if (!inCalibration()) { enterCalibration(); return; }
+  if (screen == Screen::CalMeasure) { leaveCalibration("CAL CANCELLED"); return; }
+  float f;
+  if (!calibrator.factorFor(fromDisplayUnits(calEntry), f)) {
+    Serial.printf("CAL: %.1f %s gives factor %.4f, outside %.2f-%.2f. Check the GPS speed.\n", calEntry,
+                  unitName(), (double)(fromDisplayUnits(calEntry) / calibrator.rawMph()),
+                  (double)radar::Calibrator::kMinFactor, (double)radar::Calibrator::kMaxFactor);
+    toast("CHECK SPEED");
+    screen = Screen::CalEnter;                    // stay, so it can be corrected
+    return;
+  }
+  saveCalibration(f);
+  Serial.printf("CAL SAVED: factor %.4f (was %.4f)\n", (double)f, (double)cfg.calibration);
+  cfg.calibration = f;
+  char msg[20];
+  snprintf(msg, sizeof msg, "SAVED x%.4f", (double)f);
+  leaveCalibration(msg);
+}
+
 static void handleButtons() {
   const uint32_t now = millis();
   const Button::Event prev = btnPrev.poll(now), next = btnNext.poll(now);
+
+  // Both held: suppress their own events and wait for the 2 s chord.
+  static bool chordFired = false;
+  if (btnPrev.down && btnNext.down) {
+    btnPrev.chorded = btnNext.chorded = true;
+    const uint32_t since = btnPrev.pressedMs > btnNext.pressedMs ? btnPrev.pressedMs : btnNext.pressedMs;
+    if (!chordFired && now - since >= kChordMs) { chordFired = true; lastButtonMs = now; onChord(); }
+    return;
+  }
+  if (!btnPrev.down && !btnNext.down) chordFired = false;
+
   if (prev == Button::None && next == Button::None) {
-    if (screen != Screen::Live && now - lastButtonMs > kBrowseTimeoutMs) { screen = Screen::Live; render(); }
+    if (toastUntil && (int32_t)(now - toastUntil) >= 0) { toastUntil = 0; render(); }
+    if ((screen == Screen::Browse || screen == Screen::Summary) && now - lastButtonMs > kBrowseTimeoutMs) {
+      screen = Screen::Live;
+      render();
+    }
     return;
   }
   lastButtonMs = now;
-  if (history.empty()) { showMessage("NO PITCHES"); return; }
+  toastUntil = 0;
+  if (inCalibration()) { calibrationButtons(prev, next); return; }
+  if (prev == Button::Repeat || next == Button::Repeat) return;
+  if (history.empty()) { toast("NO PITCHES"); return; }
 
   if (prev == Button::Long) {
     screen = Screen::Summary;
@@ -209,7 +412,7 @@ static void handleButtons() {
 }
 
 // ---------------- Serial commands ----------------
-// help | list | csv | clear
+// list | csv | clear | cal | cal reset | cal <factor>
 static void printCsv() {
   const uint32_t now = millis();
   Serial.printf("# radargun-csv v1 uptime_ms=%lu count=%d total=%lu calibration=%.4f\n",
@@ -250,45 +453,20 @@ static void handleSerial() {
     if (!strcmp(line, "csv")) printCsv();
     else if (!strcmp(line, "list")) printList();
     else if (!strcmp(line, "clear")) { history.clear(); screen = Screen::Live; render(); Serial.println("History cleared."); }
-    else if (line[0]) Serial.println("Commands: list, csv, clear");
+    else if (!strcmp(line, "cal")) Serial.printf("Calibration factor %.4f\n", (double)cfg.calibration);
+    else if (!strcmp(line, "cal reset")) {
+      saveCalibration(1.0f); applyCalibration(1.0f); Serial.println("Calibration reset to 1.0000");
+    } else if (!strncmp(line, "cal ", 4)) {
+      const float f = (float)atof(line + 4);
+      if (radar::Calibrator::plausible(f)) {
+        saveCalibration(f); applyCalibration(f); Serial.printf("Calibration set to %.4f\n", (double)f);
+      } else {
+        Serial.printf("Refused: %.4f is outside %.2f-%.2f\n", (double)f,
+                      (double)radar::Calibrator::kMinFactor, (double)radar::Calibrator::kMaxFactor);
+      }
+    } else if (line[0]) Serial.println("Commands: list, csv, clear, cal, cal reset, cal <factor>");
   }
 }
-
-#endif  // !CAL_MODE
-
-#if CAL_MODE
-// Averages every detection of a steady target. Prints a running average every
-// ~0.5 s and a final average when the target has been gone for 0.5 s.
-static void calibrationUpdate(const radar::Detection& d) {
-  static double sum = 0, sumSq = 0;
-  static uint32_t n = 0, quiet = 0, sinceShow = 0;
-  if (d.valid) {
-    sum += d.mph; sumSq += (double)d.mph * d.mph; ++n; quiet = 0;
-    if (++sinceShow >= 50) {
-      sinceShow = 0;
-      const float avg = sum / n;
-      Serial.printf("cal: avg %.2f mph over %lu frames (now %.2f, %.1f dB)\n",
-                    avg, (unsigned long)n, d.mph, d.snrDb);
-#if USE_OLED
-      char buf[24];
-      snprintf(buf, sizeof buf, "CAL %.2f", avg);
-      showMessage(buf);
-#endif
-    }
-  } else if (n && ++quiet > 50) {
-    const double avg = sum / n;
-    const double sd = sqrt(fmax(0.0, sumSq / n - avg * avg));
-    Serial.printf("CAL RESULT: %.2f mph  (spread %.2f mph, %lu frames)\n",
-                  avg, sd, (unsigned long)n);
-#if USE_OLED
-    char buf[24];
-    snprintf(buf, sizeof buf, "=%.2f", avg);
-    showMessage(buf);
-#endif
-    sum = sumSq = 0; n = 0; sinceShow = 0;
-  }
-}
-#endif
 
 // ---------------------------------------------------------------------------
 void setup() {
@@ -302,13 +480,7 @@ void setup() {
   cfg.maxMph = 130.0f;
   cfg.snrDb = 13.0f;           // lower (10-11) for more range, raise if you see ghosts
   cfg.cosineAngleDeg = 0.0f;   // set if you can't get in line with the ball
-  cfg.calibration = CALIBRATION;
-#if CAL_MODE
-  // A car at steady speed is one long, constant tone. Don't discard it as "too long"
-  // and don't absorb it into the noise floor.
-  cfg.maxEventMs = 600000.0f;
-  cfg.minMph = 10.0f;
-#endif
+  cfg.calibration = loadCalibration();
   est.begin(cfg);
   tracker.begin(cfg);
   pinMode(kBtnPrev, INPUT_PULLUP);
@@ -320,16 +492,15 @@ void setup() {
   if (!oled.begin(SSD1306_SWITCHCAPVCC, 0x3C)) Serial.println("OLED not found");
 #endif
   showMessage("WARMUP");
+  Serial.printf("RadarGun ready. Calibration factor %.4f. Type list, csv or cal.\n", (double)cfg.calibration);
 
   sampler.priority(32);                          // keep sample timing steady
   sampler.begin(sampleIsr, 1e6f / radar::kFs);   // 40 us
 }
 
 void loop() {
-#if !CAL_MODE
   handleButtons();
   handleSerial();
-#endif
 
   noInterrupts();
   const uint32_t wc = writeCount;
@@ -363,21 +534,14 @@ void loop() {
 
   if (!readyShown && est.ready()) {
     readyShown = true;
-#if CAL_MODE
-    showMessage("READY");
-#else
-    if (history.empty()) showMessage("READY");
-#endif
+    if (history.empty() && screen == Screen::Live) showMessage("READY");
   }
 
 #if PRINT_FRAMES
   if (d.valid) Serial.printf("  %.1f %s  %.1f dB\n", toDisplayUnits(d.mph), unitName(), d.snrDb);
 #endif
 
-#if CAL_MODE
-  calibrationUpdate(d);
-#else
+  if (inCalibration()) { calibrationFrame(d); return; }
   radar::Pitch p;
   if (tracker.update(d, p)) recordPitch(p);
-#endif
 }

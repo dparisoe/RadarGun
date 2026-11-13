@@ -16,6 +16,7 @@ inline uint32_t g_millis = 0;
 inline int g_pin[64];
 inline void pinMode(int p, int m){ if (m==INPUT_PULLUP) g_pin[p]=HIGH; }
 inline int digitalRead(int p){ return g_pin[p]; }
+#include <cstdlib>
 inline int analogRead(int){return 2048;}
 inline void analogReadResolution(int){} inline void analogReadAveraging(int){}
 inline void noInterrupts(){} inline void interrupts(){}

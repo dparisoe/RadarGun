@@ -118,6 +118,7 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 | `doppler_dsp.h` | FFT, detection, and the pitch tracker (pure C++) |
 | `pitch_history.h` | The last 50 pitches, kept in RAM until power-off |
 | `tools/download.html` | Browser page that downloads the pitches over USB |
+| `calibration.h` | Car-test calibration: fits each drive-by to get the true speed |
 | `test/test_dsp.cpp` | DSP simulation test: `g++ -O2 -std=c++17 test/test_dsp.cpp -o t && ./t` |
 | `test/test_ui.cpp` | Sketch test (history, buttons, screens, serial): `g++ -std=gnu++17 -Itest/stub -I. test/test_ui.cpp -o u && ./u` |
 
@@ -153,6 +154,7 @@ To keep a different number, change `kHistorySize` in `radar_gun.ino`; each pitch
 | Tap **▶ (right)** | Step forward. Tapping past the newest pitch returns to live |
 | Hold **◀** | Session summary: top speed, average, pitch count, average of the last 5 |
 | Hold **▶** | Back to live |
+| Hold **both** for 2 s | Calibration (see below) |
 
 A new pitch always jumps back to live so you never miss a reading. After 30 s without a button press, the screen also returns to live.
 
@@ -176,25 +178,37 @@ A new pitch always jumps back to live so you never miss a reading. After 30 s wi
 
 ## Calibration
 
-The CDM324's carrier can be anywhere from 24.0 to 24.25 GHz. Speed scales directly with it, so an uncalibrated gun can read up to about 0.5% off (±0.5 mph at 100 mph). One car test fixes that for your module.
+The CDM324's carrier can be anywhere from 24.0 to 24.25 GHz. Speed scales directly with it, so an uncalibrated gun can read up to about 0.5% off (±0.5 mph at 100 mph). One car test, done on the gun itself, fixes that for your module. The result is saved in the Teensy's EEPROM and survives power-off.
 
-**What you need:** a car with cruise control, a phone GPS speed app, a laptop with Serial Monitor (or the OLED), and an empty straight road or large parking lot. Two people makes it easier.
+**What you need:** a car with cruise control, a phone GPS speed app, and an empty straight road or large parking lot. Two people make it easier.
 
-1. In `radar_gun.ino`, set `CAL_MODE 1` and leave `CALIBRATION 1.000f`. Upload.
-2. Put the gun on a tripod, box or cone at the side of the road, aimed straight down it. **Nobody stands in the car's path.**
-3. Drive past the gun and **away** from it at a steady speed on cruise control (30–40 mph), keeping within a metre or two of the line it's aimed along. The gun can't tell coming from going, and driving away means nobody is ever in front of the car.
-4. Note the GPS speed. Use a GPS app, not the speedometer, which usually reads a little high.
-5. When the car is out of range, the gun prints `CAL RESULT: xx.xx mph`, which the OLED shows as `=xx.xx`. Ignore runs with a spread over about 0.5 mph, since that means the speed wasn't steady.
-6. Do 3 or more runs and average them, then set:
+**Setting up:** put the gun on a tripod, box or cone at the side of the road, **no more than 3 m from the car's path**, aimed straight along it. **Nobody stands in the car's path.**
 
-   `CALIBRATION = GPS speed / average CAL RESULT`
+**On the gun**
 
-   For example, GPS 35.0 and gun 35.21 gives `CALIBRATION 0.994f`.
-7. Set `CAL_MODE 0` and upload again.
+1. **Hold both buttons for 2 s.** The screen shows `CALIBRATE  runs 0`.
+2. **Drive past the gun** on cruise control (25–45 mph) and keep going until you're well past it. Coming toward it, going away, or both all work. While the car is in view, the screen shows the speed it's tracking.
+3. When the car has gone, the screen shows the run's speed, for example `run 35.14 > GPS`. If it says `not steady` or `too short`, just drive past again.
+4. **Repeat** for 3 or more runs. The big number is the average of the runs so far. Tap **◀** to throw away the last run.
+5. **Tap ▶** to enter the true speed, read from the GPS app (not the speedometer, which usually reads high). It starts at the gun's own reading:
+   - tap ◀ / ▶ to change it by 0.1
+   - hold ◀ / ▶ to change it by 1 (it repeats while held)
+6. **Hold both buttons for 2 s** to save. The screen shows `SAVED x0.9960` (your factor), then returns to normal.
 
-Notes:
-- **Angle:** readings within about 20 m of the gun are slightly low because of the angle. At 2 m off line and 30 m out, the error is only about 0.2%. Longer runs average this out.
+Holding both buttons before entering a speed cancels without changing anything. If the factor comes out more than 3% from 1.0, the gun shows `CHECK SPEED` and stays on the entry screen, since that's almost always a typo or a GPS glitch rather than the module.
+
+**How it handles the angle:** next to the gun the car is seen at an angle and reads low. Instead of throwing those readings away, the gun fits each run to the exact curve a car at constant speed makes as it passes, and gets the true speed and the distance to the car's path from that. In simulation this recovered a 0.4% carrier error to within 0.03% with the gun anywhere from 0.5 to 3 m from the path, and whether the car was seen from 15 m or 170 m away. At 5 m from the path it drifted to about 0.2%, which is why 3 m is the limit above.
+
+**From a computer (Serial Monitor):**
+- `cal` shows the current factor.
+- `cal 0.9960` sets it directly.
+- `cal reset` goes back to 1.0.
+
+The gun prints each run's details (speed, misfit, distance to the path) while you calibrate.
+
+**Notes**
 - **Temperature:** the module's frequency may drift with temperature, so calibrate at roughly the temperature you'll use it in.
+- **Default factor:** `CALIBRATION` in `radar_gun.ino` is only used until a calibration has been saved.
 
 ---
 

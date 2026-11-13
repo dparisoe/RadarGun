@@ -122,6 +122,14 @@ class SpeedEstimator {
     }
 
     if (best > 0 && bestRatio >= thresh_) {
+      // The bin that stands out most from its noise floor may sit beside the true
+      // peak (when the floor has partly learned the tone). Step to the local power
+      // maximum so the interpolation is centred on the peak.
+      for (int step = 0; step < 3; ++step) {
+        if (best + 1 <= hiBin_ && pow_[best + 1] > pow_[best]) ++best;
+        else if (best - 1 >= loBin_ && pow_[best - 1] > pow_[best]) --best;
+        else break;
+      }
       // Gaussian (log-parabolic) interpolation: very accurate with a Hann window.
       const float a = logf(pow_[best - 1]), b = logf(pow_[best]), c = logf(pow_[best + 1]);
       const float den = a - 2.0f * b + c;

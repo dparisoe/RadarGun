@@ -4,6 +4,8 @@
 //
 // Build:  g++ -O2 -std=c++17 test/test_dsp.cpp -o test_dsp && ./test_dsp
 #include "../doppler_dsp.h"
+#include "../calibration.h"
+#include <chrono>
 #include <cstdio>
 #include <random>
 #include <vector>
@@ -167,7 +169,7 @@ int main() {
     check(r.size() == 1 && fabsf(r[0].mph - 90.f * 0.99f) < 0.5f, "calibration factor scales readings");
   }
   {
-    // Car test: 35 mph steady tone for 8 s with the CAL_MODE settings.
+    // Car test: 35 mph steady tone for 8 s with the calibration-mode settings.
     Config cfg;
     cfg.maxEventMs = 600000.0f;
     cfg.minMph = 10.0f;
@@ -196,6 +198,105 @@ int main() {
            hits, frames, hits ? sum / hits : 0.0);
     check(hits > 0.95 * frames && fabs(sum / hits - 35.0) < 0.05,
           "car test: steady target tracked the whole time, average within 0.05 mph");
+  }
+
+  printf("\nCar-test calibration (drive-by, 1.5 m off the beam line, module carrier +0.4%%):\n");
+  {
+    // x = car position along the road (gun at x=0, offset 1.5 m). Radial speed = v*|x|/r.
+    // Echo amplitude falls as 1/r^2; clipped at the ADC rails.
+    auto driveBy = [](double mph, double x0, double x1, double wobbleMph, unsigned seed,
+                      Calibrator& cal, int& accepted, int& rejected, double offset = 1.5,
+                      double ampK = 6000.0) {
+      Config cfg;
+      cfg.maxEventMs = 600000.0f;   // what the gun uses in calibration
+      cfg.minMph = 10.0f;
+      cfg.noiseAlpha = 0.002f;
+      static SpeedEstimator est;
+      est.begin(cfg);
+      std::mt19937 rng(seed);
+      std::normal_distribution<float> g(0.0f, 1.0f);
+      const double carrierErr = 1.004;
+      const double v0 = mph * 0.44704;
+      const double tDrive = (x1 - x0) / v0;
+      const int total = (int)((1.0 + tDrive + 1.5) * kFs);
+      std::vector<float> buf(total);
+      double ph = 0, x = x0;
+      for (int i = 0; i < total; ++i) {
+        const double t = i / kFs - 1.0;
+        double sig = 0;
+        if (t >= 0 && t < tDrive) {
+          const double v = (mph + wobbleMph * sin(2 * M_PI * t / 1.0)) * 0.44704;
+          x += v / kFs;
+          const double r = sqrt(x * x + offset * offset);
+          const double fd = 2.0 * 24.125e9 * carrierErr * v * fabs(x) / r / 299792458.0;
+          ph += 2 * M_PI * fd / kFs;
+          sig = fmin(1500.0, ampK / (r * r)) * sin(ph);
+        }
+        buf[i] = fminf(4095.f, fmaxf(0.f, roundf(2048.0f + (float)sig + 8 * g(rng))));
+      }
+      for (int end = kN; end <= total; end += kHop) {
+        auto res = cal.feed(est.process(&buf[end - kN]));
+        if (res == Calibrator::RunAccepted) ++accepted;
+        else if (res != Calibrator::None) {
+          ++rejected;
+          printf("    (run rejected: %s, %d frames, spread %.2f)\n",
+                 res == Calibrator::RunTooShort ? "too short" : "unsteady", cal.lastFrames(), cal.lastSpread());
+        }
+      }
+    };
+    static Calibrator cal;
+    cal.begin(1.0f);
+    int ok = 0, bad = 0;
+    driveBy(35, -80, 80, 0, 11, cal, ok, bad);    // approach and pass
+    printf("  pass-by run: %d accepted, %.3f mph measured (misfit %.3f, %d frames, offset %.2f m)\n",
+           ok, cal.lastRunMph(), cal.lastSpread(), cal.lastFrames(), cal.lastOffsetM());
+    driveBy(35, 0, 80, 0, 12, cal, ok, bad);      // start beside the gun, drive away
+    driveBy(35, -80, 0, 0, 13, cal, ok, bad);     // drive toward it and stop
+    printf("  3 runs: %d accepted, %d rejected, average %.3f mph (true 35 x 1.004 = %.3f)\n",
+           ok, bad, cal.measuredMph(), 35 * 1.004);
+    float f = 0;
+    const bool plausible = cal.factorFor(35.0f, f);
+    printf("  factor for GPS 35.0: %.5f (ideal %.5f)\n", f, 1 / 1.004);
+    check(ok == 3 && bad == 0, "three steady drive-bys accepted");
+    check(plausible && fabsf(f - 1 / 1.004f) < 0.001f, "factor within 0.1% of the true carrier error");
+    check(!cal.factorFor(30.0f, f) && !cal.factorFor(40.0f, f), "implausible GPS entries (wrong by >3%) refused");
+
+    for (double off : {0.5, 3.0, 5.0}) {   // instructions say: within 3 m
+      for (double v : {25.0, 45.0}) {
+        static Calibrator c;
+        c.begin(1.0f);
+        int a = 0, r = 0;
+        driveBy(v, 0, 80, 0, 20 + (unsigned)(off * 10 + v), c, a, r, off);   // drive away only
+        float fv = 0;
+        const bool okf = c.factorFor((float)v, fv);
+        char msg[96];
+        snprintf(msg, sizeof msg, "drive-away, %.1f m offset, %.0f mph: factor %.5f (fit offset %.2f m)",
+                 off, v, fv, c.lastOffsetM());
+        if (off <= 3.0) check(a == 1 && okf && fabsf(fv - 1 / 1.004f) < 0.001f, msg);
+        else printf("  [info] %s\n", msg);
+      }
+    }
+
+    {
+      static Calibrator c;            // long run: car seen for ~30 s (thinned before fitting)
+      c.begin(1.0f);
+      int a = 0, r = 0;
+      const auto t0 = std::chrono::steady_clock::now();
+      driveBy(20, -400, 400, 0, 31, c, a, r, 1.5, 6.0e5);   // seen out to ~170 m
+      (void)t0;
+      float fv = 0;
+      c.factorFor(20.0f, fv);
+      char msg[96];
+      snprintf(msg, sizeof msg, "very long run (%d readings): factor %.5f", c.lastFrames(), fv);
+      check(a == 1 && fabsf(fv - 1 / 1.004f) < 0.001f, msg);
+    }
+
+    static Calibrator cal2;
+    cal2.begin(1.0f);
+    ok = bad = 0;
+    driveBy(35, -80, 80, 1.5, 14, cal2, ok, bad);   // speed wobbling +/-1.5 mph
+    printf("  wobbling speed: %d accepted, %d rejected (spread %.2f mph)\n", ok, bad, cal2.lastSpread());
+    check(ok == 0 && bad == 1, "unsteady run rejected");
   }
 
   printf("\n%s\n", failures ? "SOME TESTS FAILED" : "All tests passed");

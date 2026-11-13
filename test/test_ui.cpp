@@ -12,8 +12,29 @@ static void press(int pin, uint32_t holdMs){
   g_pin[pin]=LOW; for(uint32_t t=0;t<holdMs;t+=5){ g_millis+=5; handleButtons(); }
   g_pin[pin]=HIGH; for(int i=0;i<10;i++){ g_millis+=5; handleButtons(); }
 }
+static void pressBoth(uint32_t holdMs){
+  g_pin[kBtnPrev]=LOW; g_millis+=30; g_pin[kBtnNext]=LOW;
+  for(uint32_t t=0;t<holdMs;t+=5){ g_millis+=5; handleButtons(); }
+  g_pin[kBtnPrev]=HIGH; g_pin[kBtnNext]=HIGH; for(int i=0;i<10;i++){ g_millis+=5; handleButtons(); }
+}
+// One simulated drive-by, as frame detections: true speed V (as the gun sees it with
+// factor 1.0), passing 1.5 m from the gun, seen out to ~25 m each side.
+static void driveBy(double V){
+  const double tau = 1.5 / (V * 0.44704), t0 = 1.6;
+  for (int k = 0; k < 320; ++k) {
+    const double t = k * radar::kFrameMs / 1000.0, dt = fabs(t - t0);
+    radar::Detection d;
+    const double sp = V * dt / sqrt(dt * dt + tau * tau) * cfg.calibration;
+    d.valid = sp > 10.0; d.mph = (float)sp; d.snrDb = 25;
+    g_millis += 10; calibrationFrame(d);
+  }
+  radar::Detection none;
+  for (int k = 0; k < 60; ++k) { g_millis += 10; calibrationFrame(none); }
+}
+
 int main(){
   setup();
+  expect(cfg.calibration == 1.0f, "no saved calibration: factor 1.0");
   readyShown = true;
   press(kBtnPrev, 50);
   expect(oled.screen.find("NO PITCHES")!=std::string::npos, "button with no pitches says NO PITCHES");
@@ -53,6 +74,61 @@ int main(){
   expect(history.empty() && Serial.out.find("cleared")!=std::string::npos, "clear empties history");
   Serial.out.clear(); Serial.in="bogus\n"; handleSerial();
   expect(Serial.out.find("Commands:")!=std::string::npos, "unknown command prints help");
+
+  printf("  -- calibration --\n");
+  for (int i=0;i<3;i++){ radar::Pitch p; p.mph=70; p.hits=20; p.durationMs=400; p.snrDb=20; recordPitch(p); }
+  pressBoth(2300);
+  expect(screen==Screen::CalMeasure, "hold both 2 s enters calibration");
+  printf("    screen: %s\n", oled.screen.c_str());
+  driveBy(35.14);
+  printf("    after a run: %s\n", oled.screen.c_str());
+  expect(calibrator.runs()==1 && fabsf(calibrator.measuredMph()-35.14f) < 0.02f, "drive-by measured as 35.14 (angle removed)");
+  driveBy(35.14); driveBy(35.14);
+  expect(calibrator.runs()==3, "three runs accepted");
+  press(kBtnPrev, 50);
+  expect(calibrator.runs()==2, "tap left removes the last run");
+  press(kBtnNext, 50);
+  expect(screen==Screen::CalEnter && fabsf(calEntry-35.1f) < 0.01f, "tap right: enter GPS speed, starts at 35.1");
+  press(kBtnPrev, 50);
+  expect(fabsf(calEntry-35.0f) < 0.01f, "tap left: -0.1");
+  press(kBtnNext, 1500);
+  printf("    entry after holding right 1.5 s: %.1f\n", calEntry);
+  expect(calEntry > 38.5f && calEntry < 41.5f, "hold right: +1 steps with auto-repeat");
+  for (int i=0;i<10 && calEntry > 35.05f;i++) press(kBtnPrev, 50);
+  while (calEntry > 35.05f) { if (calEntry - 35.0f > 0.95f) press(kBtnPrev, 750); else press(kBtnPrev, 50); }
+  expect(fabsf(calEntry-35.0f) < 0.01f, "set back to 35.0");
+  pressBoth(2300);
+  printf("    saved: %s  factor %.5f\n", oled.screen.c_str(), cfg.calibration);
+  expect(screen==Screen::Live && fabsf(cfg.calibration - 35.0f/35.14f) < 0.0002f, "hold both: saves factor 0.9960");
+  expect(fabsf(loadCalibration() - cfg.calibration) < 1e-6f, "factor stored in EEPROM, reloads after power-off");
+  g_millis += 3000; handleButtons();
+  expect(oled.screen.find("#")!=std::string::npos, "message clears back to the live screen");
+
+  pressBoth(2300); driveBy(35.0f/0.996f);
+  press(kBtnNext, 50);
+  calEntry = 45.0f; pressBoth(2300);
+  expect(screen==Screen::CalEnter && oled.screen.find("CHECK | SPEED")!=std::string::npos, "implausible GPS speed refused, stays on entry");
+  const float before = cfg.calibration;
+  calEntry = 35.0f; pressBoth(2300);
+  expect(screen==Screen::Live, "corrected speed saves");
+  pressBoth(2300); pressBoth(2300);
+  expect(screen==Screen::Live && oled.screen.find("CANCELLED")!=std::string::npos && fabsf(cfg.calibration-before) < 0.0005f,
+         "hold both again without entering a speed: cancelled, factor kept");
+  press(kBtnPrev, 50);
+  expect(screen==Screen::Browse, "buttons browse pitches again after calibration");
+  g_pin[kBtnPrev]=LOW; for(int t=0;t<300;t+=5){ g_millis+=5; handleButtons(); }
+  g_pin[kBtnNext]=LOW; for(int t=0;t<1000;t+=5){ g_millis+=5; handleButtons(); }
+  g_pin[kBtnPrev]=g_pin[kBtnNext]=HIGH; for(int i=0;i<10;i++){ g_millis+=5; handleButtons(); }
+  expect(screen==Screen::Browse, "both held under 2 s: nothing happens (no summary, no calibration)");
+
+  Serial.out.clear(); Serial.in="cal 0.5\n"; handleSerial();
+  expect(Serial.out.find("Refused")!=std::string::npos, "serial: cal 0.5 refused");
+  Serial.out.clear(); Serial.in="cal 1.0123\ncal\n"; handleSerial();
+  expect(fabsf(cfg.calibration-1.0123f) < 1e-6f && fabsf(loadCalibration()-1.0123f) < 1e-6f && Serial.out.find("1.0123")!=std::string::npos,
+         "serial: cal 1.0123 sets and saves");
+  Serial.out.clear(); Serial.in="cal reset\n"; handleSerial();
+  expect(cfg.calibration == 1.0f && loadCalibration() == 1.0f, "serial: cal reset");
+
   printf("%s\n", fails? "UI TESTS FAILED":"All UI tests passed");
   return fails;
 }
