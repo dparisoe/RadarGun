@@ -4,6 +4,8 @@ A two-piece handheld case, 56.8 × 112.8 × 29.8 mm. The radar looks out the fro
 
 ![Preview](preview.png)
 
+An optional horn for extra range is described at the end.
+
 ## Files
 
 | File | Print | Notes |
@@ -12,6 +14,9 @@ A two-piece handheld case, 56.8 × 112.8 × 29.8 mm. The radar looks out the fro
 | `rear_cover.stl` | 1 | Holds the OLED |
 | `strap.stl` | 2 | Clamp bars for the radar module and the OLED |
 | `radar_gun_enclosure.step` | — | Full assembly with stand-in parts, for CAD |
+| `front_shell_horn.stl` | 1 | Optional: front shell for the horn (open window, through-bolts) |
+| `horn_48.stl` / `horn_36.stl` | 1 | Optional: the horn, two sizes |
+| `radar_gun_enclosure_horn.step` | — | Assembly with the 48 mm horn |
 | `enclosure.py` | — | CadQuery source; every dimension is a named value at the top |
 
 ## Measure before you print
@@ -58,3 +63,45 @@ The screws cut their own thread in the 2.6 mm printed holes.
 3. Lay the OLED face down over the window in the rear cover, header edge toward the top of the case. Clamp it with the second strap, with foam tape over the components.
 4. Check that the display is centred in the window before tightening.
 5. Close the case and fit the four M3 × 10 screws.
+
+## Horn (optional, for range)
+
+Build without it first and see how far the bare module reads. If you need more, print `front_shell_horn.stl` in place of `front_shell.stl` and bolt a horn to the front.
+
+![Horn preview](preview_horn.png)
+
+| Horn | Mouth | Length | Gain (rough) | Beam |
+|---|---|---|---|---|
+| `horn_48` | 48 × 48 mm | 48 mm | about 20 dBi | narrower, aim carefully |
+| `horn_36` | 36 × 36 mm | 38 mm | about 17–18 dBi | wider, easier to aim |
+
+Gain is from the standard horn formula at 50–60% aperture efficiency, not measured. Both flares keep the edge phase error at 0.25 wavelength or less, so they focus properly.
+
+### What it's made of
+
+The plastic is only a support. **The inside surface must be metal**; that's what guides the signal.
+
+- **Body:** any filament (PLA, PETG, ABS). Carbon-fibre filament is fine here too, since the metal lining hides it.
+- **Lining:** copper foil tape, ideally with conductive adhesive. Aluminium tape also works. At 24 GHz the current flows in the top ~0.4 µm of the metal, so any foil thickness is plenty.
+- **Not recommended:** conductive paint, which is far lossier than foil, and leaving it unlined, since bare plastic does nothing.
+
+### Lining it
+
+Each of the four inside faces is a trapezoid. Cut each piece about 2 mm wider on both sides so it wraps onto its neighbours.
+
+| Horn | Narrow end | Wide end | Length along the face |
+|---|---|---|---|
+| `horn_48` | 23 mm | 48 mm | 46.7 mm + 3 mm straight throat |
+| `horn_36` | 23 mm | 36 mm | 35.6 mm + 3 mm straight throat |
+
+1. Line two opposite faces first, wrapping 2 mm onto the faces either side.
+2. Line the other two faces over those overlaps.
+3. Run the tape right to the throat edge and out to the mouth.
+4. Burnish it flat. Wrinkles or gaps under about 1 mm don't matter at this wavelength (12.4 mm).
+
+### Fitting it
+
+1. Check that the 23 mm square opening clears the antenna patches on your CDM324's front face. If not, change `HORN_THROAT`.
+2. The module rests on a 1.3 mm ledge around the opening and is clamped by the strap as before.
+3. Replace the two M3 × 6 strap screws with **2× M3 × 16 screws and 2× M3 nuts**. They run from the horn flange through the case wall, the bosses and the strap, with the nuts on the strap.
+4. Expect to turn the amp gain down a little, since the horn also makes nearby reflections stronger.

@@ -50,6 +50,17 @@ BOSS_R = 3.5
 STRAP_X = 18.0
 STRAP_T = 2.4
 
+# ---------------- Horn (optional, for range) ----------------
+HORN_THROAT = 23.0       # square opening at the module. Must clear the antenna patches
+                         # on the front of YOUR CDM324; leaves a 1.3 mm ledge it rests on.
+HORN_SIZES = {           # name: (aperture W, aperture H, flare length)
+    "horn_48": (48.0, 48.0, 45.0),   # ~19-20 dBi
+    "horn_36": (36.0, 36.0, 35.0),   # ~17 dBi, shorter and easier to aim
+}
+HORN_WALL = 2.0
+FLANGE_W, FLANGE_H, FLANGE_T = 46.0, 28.0, 3.0
+LAMBDA = 299792458.0 / 24.125e9 * 1000        # 12.43 mm
+
 BOARD_Y0 = END_ZONE
 BOARD_TOP = SOLDER_GAP + BOARD_T
 RADAR_Y = END_ZONE + BAY + RADAR_ZONE / 2 + 0.2
@@ -78,7 +89,8 @@ def both(fn):
     return fn(1).union(fn(-1))
 
 
-def front_shell():
+def front_shell(horn_mount=False):
+    """horn_mount=True: window opened up for the horn, strap screws go right through."""
     body = rbox(OUT_W, -WALL, CAV_H + WALL, -WALL, DEPTH, R_OUT)
     body = body.faces("<Z").edges().chamfer(CHAMFER)
     cavity = rbox(CAV_W, 0, CAV_H, 0, DEPTH + 1, R_IN)
@@ -103,8 +115,14 @@ def front_shell():
     # pocket for the radar module, leaving a thin window in front of the antenna
     p = RADAR + 0.6
     s = s.cut(box(-p / 2, p / 2, RADAR_Y - p / 2, RADAR_Y + p / 2, -WALL + WINDOW_SKIN, 1))
+    if horn_mount:
+        t = HORN_THROAT / 2
+        s = s.cut(box(-t, t, RADAR_Y - t, RADAR_Y + t, -WALL - 1, 1))
     for m in (1, -1):
-        s = s.cut(cyl(m * STRAP_X, RADAR_Y, -WALL + 1.0, 10, PILOT / 2))
+        if horn_mount:   # M3 x 16 from the horn flange, through wall, boss and strap, nut on top
+            s = s.cut(cyl(m * STRAP_X, RADAR_Y, -WALL - 1, 10, CLEAR / 2))
+        else:
+            s = s.cut(cyl(m * STRAP_X, RADAR_Y, -WALL + 1.0, 10, PILOT / 2))
         for y in SCREW_Y:
             s = s.cut(cyl(m * SCREW_X, y, DEPTH - 12, DEPTH + 1, PILOT / 2))
     # USB notch, open to the lid
@@ -164,6 +182,43 @@ def strap():
     return s
 
 
+def horn(ap_w, ap_h, length):
+    """Pyramidal horn in print orientation: flange on the bed, aperture up.
+    Line the inside with copper tape."""
+    t = HORN_THROAT
+    w = HORN_WALL
+    outer = (cq.Workplane("XY").rect(t + 2 * w, t + 2 * w)
+             .workplane(offset=FLANGE_T + length).rect(ap_w + 2 * w, ap_h + 2 * w).loft())
+    flange = rbox(FLANGE_W, -FLANGE_H / 2, FLANGE_H / 2, 0, FLANGE_T, 4.0)
+    inner = (cq.Workplane("XY").workplane(offset=FLANGE_T).rect(t, t)
+             .workplane(offset=length).rect(ap_w, ap_h).loft())
+    h = outer.union(flange).cut(inner)
+    h = h.cut(box(-t / 2, t / 2, -t / 2, t / 2, -1, FLANGE_T + 0.01))      # throat through flange
+    h = h.cut(box(-ap_w / 2, ap_w / 2, -ap_h / 2, ap_h / 2,
+                  FLANGE_T + length - 0.01, FLANGE_T + length + 1))       # open mouth
+    for m in (1, -1):
+        h = h.cut(cyl(m * STRAP_X, 0, -1, FLANGE_T + 1, CLEAR / 2))
+    return h
+
+
+def horn_assembled(ap_w, ap_h, length):
+    """Horn placed against the front face of the shell."""
+    return (horn(ap_w, ap_h, length).rotate((0, 0, 0), (1, 0, 0), 180)
+            .translate((0, RADAR_Y, -WALL)))
+
+
+def horn_numbers(ap_w, ap_h, length):
+    """Rough gain and phase error at the aperture edge (wavelengths)."""
+    out = {}
+    for name, a in (("W", ap_w), ("H", ap_h)):
+        apex = (FLANGE_T + length) * (a / 2) / ((a - HORN_THROAT) / 2)
+        out["phase_err_" + name] = (a / 2) ** 2 / (2 * apex) / LAMBDA
+    area = ap_w * ap_h
+    out["gain_dbi_50pct"] = 10 * __import__("math").log10(0.5 * 4 * 3.14159 * area / LAMBDA ** 2)
+    out["gain_dbi_60pct"] = 10 * __import__("math").log10(0.6 * 4 * 3.14159 * area / LAMBDA ** 2)
+    return out
+
+
 def components():
     """Stand-ins for the bought parts, used for the interference check and previews."""
     zc = BOARD_TOP + USB_ABOVE_BOARD
@@ -195,3 +250,21 @@ if __name__ == "__main__":
         asm.add(p, name=n, color=cq.Color(0.2, 0.6, 0.3))
     asm.save(os.path.join(out, "radar_gun_enclosure.step"))
     print("outer size: %.1f x %.1f x %.1f mm" % (OUT_W, OUT_H, DEPTH + 2 * WALL))
+
+    # horn version
+    hs = front_shell(horn_mount=True)
+    cq.exporters.export(hs.translate((0, 0, WALL)), os.path.join(out, "front_shell_horn.stl"),
+                        tolerance=0.02, angularTolerance=0.1)
+    for name, dims in HORN_SIZES.items():
+        cq.exporters.export(horn(*dims), os.path.join(out, name + ".stl"),
+                            tolerance=0.02, angularTolerance=0.1)
+        n = horn_numbers(*dims)
+        print("%s: gain ~%.1f-%.1f dBi, edge phase error %.2f / %.2f wavelengths"
+              % (name, n["gain_dbi_50pct"], n["gain_dbi_60pct"], n["phase_err_W"], n["phase_err_H"]))
+    asm = cq.Assembly()
+    asm.add(hs, name="front_shell_horn", color=cq.Color(0.2, 0.2, 0.22))
+    asm.add(lid, name="rear_cover", color=cq.Color(0.2, 0.2, 0.22))
+    asm.add(horn_assembled(*HORN_SIZES["horn_48"]), name="horn_48", color=cq.Color(0.72, 0.45, 0.2))
+    for n, p in components().items():
+        asm.add(p, name=n, color=cq.Color(0.2, 0.6, 0.3))
+    asm.save(os.path.join(out, "radar_gun_enclosure_horn.step"))

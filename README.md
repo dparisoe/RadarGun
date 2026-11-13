@@ -14,6 +14,8 @@ Doppler at 24.125 GHz is **71.95 Hz per mph**: 90 mph → 6.48 kHz, and 130 mph 
 
 ## Parts
 
+For prices and where to buy, see [shopping.md](shopping.md).
+
 | Ref | Part | Notes |
 |---|---|---|
 | — | CDM324 (or IPM-165) | 24.125 GHz, 5 V, about 40 mA |
