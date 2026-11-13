@@ -36,6 +36,7 @@ Doppler at 24.125 GHz is **71.95 Hz per mph**: 90 mph → 6.48 kHz, and 130 mph 
 | — | 100 µF + 100 nF | At the CDM324 |
 | — | 10 µF + 100 nF | At U1 and U2 |
 | — | SSD1306 128×64 I²C OLED | Optional |
+| — | 5×7 cm perfboard | The printed case in `enclosure/` is sized for it |
 
 ---
 
@@ -148,3 +149,7 @@ Ways to extend range, in order of payoff:
 - The CDM324 is single-channel, so it can't tell incoming from outgoing. It will also read a throw back to the pitcher.
 - If a fan switches on, pitches thrown in the next ~2.5 s may be missed while it's being absorbed.
 - If the gun only catches the ball late in flight (out of range at release), it reads the slower late speed, just like a commercial gun at its limit.
+
+## Enclosure
+
+A 3D-printable case is in `enclosure/`. See `enclosure/README.md`.

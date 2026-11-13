@@ -1,2 +1,3 @@
 test_dsp
 *.o
+__pycache__/

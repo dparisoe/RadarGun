@@ -82,6 +82,7 @@ static void showPitch(const radar::Pitch& p) {
 // ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
+  pinMode(kAdcPin, INPUT_DISABLE);   // Teensy 4 pad keeper glitches near mid-rail, right where the signal idles
   analogReadResolution(12);
   analogReadAveraging(1);
 
