@@ -131,8 +131,32 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 1. **Before connecting the CDM324**, set `PRINT_LEVELS 1`. The ADC mean should read about 2048 (VREF).
 2. **Connect the module** and wave your hand at it. With `PRINT_FRAMES 1` you should see nothing, because a hand is under the 20 mph floor. Flick your hand fast, or swing a stick, to get readings.
 3. **Set the gain.** Start RV1 low, then turn it up until the noise floor in `PRINT_LEVELS` is a few counts of jitter at rest. Back it off if a close throw clips at 0/4095. Light clipping still reads correctly, since the frequency survives, but it adds harmonics.
-4. **Check calibration.** Drive a car at a steady GPS speed straight toward the gun, or play a 6,475 Hz tone into stage 1. That tone should read 90.0 mph.
+4. **Check the electronics.** Play a 6,475 Hz tone into stage 1. It should read 90.0 mph. This checks the amp and firmware, not the radar module itself, so still calibrate as described below.
 5. **Aim it.** Put the gun directly behind the catcher, or behind the pitcher, in line with the ball's path. At 10° off it reads 1.5% low, and at 20° off it reads 6% low. If you can't get in line, set `cfg.cosineAngleDeg`.
+
+---
+
+## Calibration
+
+The CDM324's carrier can be anywhere from 24.0 to 24.25 GHz. Speed scales directly with it, so an uncalibrated gun can read up to about 0.5% off (±0.5 mph at 100 mph). One car test fixes that for your module.
+
+**What you need:** a car with cruise control, a phone GPS speed app, a laptop with Serial Monitor (or the OLED), and an empty straight road or large parking lot. Two people makes it easier.
+
+1. In `radar_gun.ino`, set `CAL_MODE 1` and leave `CALIBRATION 1.000f`. Upload.
+2. Put the gun on a tripod, box or cone at the side of the road, aimed straight down it. **Nobody stands in the car's path.**
+3. Drive past the gun and **away** from it at a steady speed on cruise control (30–40 mph), keeping within a metre or two of the line it's aimed along. The gun can't tell coming from going, and driving away means nobody is ever in front of the car.
+4. Note the GPS speed. Use a GPS app, not the speedometer, which usually reads a little high.
+5. When the car is out of range, the gun prints `CAL RESULT: xx.xx mph`, which the OLED shows as `=xx.xx`. Ignore runs with a spread over about 0.5 mph, since that means the speed wasn't steady.
+6. Do 3 or more runs and average them, then set:
+
+   `CALIBRATION = GPS speed / average CAL RESULT`
+
+   For example, GPS 35.0 and gun 35.21 gives `CALIBRATION 0.994f`.
+7. Set `CAL_MODE 0` and upload again.
+
+Notes:
+- **Angle:** readings within about 20 m of the gun are slightly low because of the angle. At 2 m off line and 30 m out, the error is only about 0.2%. Longer runs average this out.
+- **Temperature:** the module's frequency may drift with temperature, so calibrate at roughly the temperature you'll use it in.
 
 ---
 

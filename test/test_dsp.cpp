@@ -157,6 +157,47 @@ int main() {
     check(r.size() == 1 && fabsf(r[0].mph - 90.f) < 0.5f, "pitch read after fan absorbed");
   }
 
+  printf("\nCalibration:\n");
+  {
+    Config cfg;
+    cfg.calibration = 0.99f;
+    Scenario s;
+    auto r = run(s, cfg);
+    if (r.size() == 1) printf("  calibration 0.99, 90 mph pitch: read %.2f mph\n", r[0].mph);
+    check(r.size() == 1 && fabsf(r[0].mph - 90.f * 0.99f) < 0.5f, "calibration factor scales readings");
+  }
+  {
+    // Car test: 35 mph steady tone for 8 s with the CAL_MODE settings.
+    Config cfg;
+    cfg.maxEventMs = 600000.0f;
+    cfg.minMph = 10.0f;
+    static SpeedEstimator est;
+    est.begin(cfg);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> g(0.0f, 1.0f);
+    const int total = (int)(10.0f * kFs);
+    std::vector<float> buf(total);
+    double ph = 0;
+    for (int i = 0; i < total; ++i) {
+      double x = 0;
+      if (i > kFs) { ph += 2 * M_PI * 35.0 * kHzPerMph / kFs; x = 15 * sin(ph); }
+      buf[i] = roundf(2048.0f + (float)x + 8 * g(rng));
+    }
+    int frames = 0, hits = 0;
+    double sum = 0;
+    for (int end = kN; end <= total; end += kHop) {
+      Detection d = est.process(&buf[end - kN]);
+      if (end > 1.5 * kFs) {
+        ++frames;
+        if (d.valid) { ++hits; sum += d.mph; }
+      }
+    }
+    printf("  steady 35 mph car, 8.5 s: detected in %d/%d frames, average %.3f mph\n",
+           hits, frames, hits ? sum / hits : 0.0);
+    check(hits > 0.95 * frames && fabs(sum / hits - 35.0) < 0.05,
+          "car test: steady target tracked the whole time, average within 0.05 mph");
+  }
+
   printf("\n%s\n", failures ? "SOME TESTS FAILED" : "All tests passed");
   return failures ? 1 : 0;
 }

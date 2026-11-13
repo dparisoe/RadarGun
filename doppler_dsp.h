@@ -43,6 +43,8 @@ struct Config {
   float maxEventMs = 2500.0f;     // longer than this is not a pitch (car, fan, swing).
                                   // A 20 mph lob takes ~1.9 s, so don't go much lower.
   float cosineAngleDeg = 0.0f;    // angle between beam and ball path, if known
+  float calibration = 1.0f;       // true speed / displayed speed, from the car test.
+                                  // Corrects this module's actual carrier frequency.
 };
 
 struct Detection {
@@ -80,7 +82,7 @@ class SpeedEstimator {
     if (loBin_ < 2) loBin_ = 2;
     if (hiBin_ > kN / 2 - 2) hiBin_ = kN / 2 - 2;
     thresh_ = powf(10.0f, cfg.snrDb / 10.0f);
-    cosCorr_ = 1.0f / cosf(cfg.cosineAngleDeg * kPi / 180.0f);
+    scale_ = cfg.calibration / cosf(cfg.cosineAngleDeg * kPi / 180.0f);
     stuckLimit_ = (int)((cfg.maxEventMs + 200.0f) / kFrameMs);
     stuck_ = 0;
     anchor_ = -1;
@@ -128,7 +130,7 @@ class SpeedEstimator {
       if (delta < -0.5f) delta = -0.5f;
       const float hz = (best + delta) * kFs / kN;
       d.valid = true;
-      d.mph = hz / kHzPerMph * cosCorr_;
+      d.mph = hz / kHzPerMph * scale_;
       d.snrDb = 10.0f * log10f(bestRatio);
     }
 
@@ -182,7 +184,7 @@ class SpeedEstimator {
   float noise_[kN / 2];
   int loBin_ = 0, hiBin_ = 0, frames_ = 0;
   int anchor_ = -1, stuck_ = 0, stuckLimit_ = 0;
-  float thresh_ = 0.0f, cosCorr_ = 1.0f;
+  float thresh_ = 0.0f, scale_ = 1.0f;
 };
 
 // ---------------------------------------------------------------------------
