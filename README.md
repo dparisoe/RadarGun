@@ -12,6 +12,8 @@ Doppler at 24.125 GHz is **71.95 Hz per mph**: 90 mph → 6.48 kHz, and 130 mph 
 
 ---
 
+**Building one?** Follow the step-by-step [BUILD.md](BUILD.md).
+
 ## Parts
 
 For prices and where to buy, see [shopping.md](shopping.md).
