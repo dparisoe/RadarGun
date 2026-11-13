@@ -1,0 +1,150 @@
+# DIY Baseball Radar Gun
+
+A Teensy 4.0, a 24 GHz CW Doppler module, a two-stage op-amp, and an FFT.
+
+```
+CDM324 ─► Stage 1 (40 dB) ─► Stage 2 (21–41 dB) ─► RC filter ─► Teensy A0
+                                                                  │
+                                    25 kHz ADC ─► 1024-pt FFT ─► OLED / Serial
+```
+
+Doppler at 24.125 GHz is **71.95 Hz per mph**: 90 mph → 6.48 kHz, and 130 mph → 9.35 kHz.
+
+---
+
+## Parts
+
+| Ref | Part | Notes |
+|---|---|---|
+| — | CDM324 (or IPM-165) | 24.125 GHz, 5 V, about 40 mA |
+| — | Teensy 4.0 | 3.3 V ADC, **not 5 V tolerant** |
+| U1 | MCP6022 (dual) | Rail-to-rail I/O, 10 MHz GBW, runs on 3.3 V |
+| U2 | MCP1700-3.3 | Separate quiet 3.3 V rail for the analog section |
+| FB1, FB2 | Ferrite bead (600 Ω @ 100 MHz) | |
+| R1 | 100 k | |
+| R2, R4 | 1 k | Gain-setting |
+| R3 | 100 k | |
+| R5 | 10 k | In series with RV1 |
+| RV1 | 100 k trimmer | Stage 2 gain |
+| R6 | 1 k | ADC drive and anti-alias filter |
+| R7, R8 | 10 k | VREF divider |
+| C1 | 1 µF film or X7R | Input coupling |
+| C2, C3 | 330 nF film or X7R | Sets the 480 Hz high-pass |
+| Cf1, Cf2 | 120 pF **C0G** | Sets the ~13 kHz low-pass |
+| C5 | 10 nF C0G | At the ADC pin |
+| C6 | 10 µF | VREF |
+| — | 100 µF + 100 nF | At the CDM324 |
+| — | 10 µF + 100 nF | At U1 and U2 |
+| — | SSD1306 128×64 I²C OLED | Optional |
+
+---
+
+## Circuit
+
+### Power
+
+```
+USB 5V (Teensy VIN) ──FB1──┬── CDM324 VCC
+                           ├── 100µF ── GND
+                           └── 100nF ── GND
+
+USB 5V ── U2 MCP1700-3.3 ──FB2──┬── AVCC (U1 V+)
+                                ├── 10µF ── GND
+                                └── 100nF ── GND
+
+AVCC ── R7 10k ──┬── R8 10k ── GND
+                 │
+                 VREF (1.65 V) ── C6 10µF ── GND
+```
+
+### Stage 1: gain 101 (40 dB), high-pass 480 Hz, low-pass 13 kHz
+
+```
+CDM324 IF ── C1 1µF ──┬──────────── U1A (+)
+                      └── R1 100k ── VREF
+
+U1A (−) ──┬── R3 100k ──┬── U1A OUT
+          │             └── Cf1 120pF ── (to U1A OUT, i.e. across R3)
+          └── R2 1k ── C2 330nF ── GND
+```
+
+### Stage 2: gain 11–111 (21–41 dB), DC-coupled
+
+Stage 1's output already sits at VREF, so it feeds Stage 2 directly with no coupling capacitor.
+
+```
+U1A OUT ─────────────────────── U1B (+)
+
+U1B (−) ──┬── R5 10k ── RV1 100k ──┬── U1B OUT
+          │                         └── Cf2 120pF across (R5+RV1)
+          └── R4 1k ── C3 330nF ── GND
+```
+
+### ADC drive and anti-alias
+
+```
+U1B OUT ── R6 1k ──┬── Teensy A0
+                   └── C5 10nF ── GND        (16 kHz pole)
+```
+
+Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the Teensy.
+
+**Why it's built this way**
+- The Rg–C network to ground gives each stage a DC gain of 1, so the output idles at VREF and offsets never get amplified.
+- The two 480 Hz high-pass poles knock out hum, arm motion, and people walking (under about 7 mph).
+- There are three low-pass poles at 13–16 kHz in front of the 25 kHz sampler, enough to stop aliasing.
+- The total gain range is 61–81 dB.
+
+---
+
+## Firmware
+
+| File | What it does |
+|---|---|
+| `radar_gun.ino` | Sampling ISR, ring buffer, OLED and Serial output |
+| `doppler_dsp.h` | FFT, detection, and the pitch tracker (pure C++) |
+| `test/test_dsp.cpp` | PC simulation test: `g++ -O2 -std=c++17 test/test_dsp.cpp -o t && ./t` |
+
+**Libraries:** Adafruit_SSD1306 and Adafruit_GFX (only if `USE_OLED 1`).
+**Board:** Teensy 4.0, CPU 600 MHz.
+
+**How it detects a pitch**
+1. An IntervalTimer samples A0 at 25 kHz into a ring buffer.
+2. Every 10.24 ms, the code takes the last 1024 samples, removes DC, applies a Hann window, and runs the FFT.
+3. Each bin is compared with its own learned noise floor, so steady hums don't count. Bins near a detected target are frozen out of the noise update.
+4. The strongest bin over threshold (13 dB) is refined with Gaussian interpolation and converted to mph.
+5. Consecutive agreeing detections form an event. The event reports the peak of a running median-of-3, which rejects single-frame glitches.
+6. A tone that stays in the same bin longer than 2.5 s (fan, fluorescent ballast, motor) is absorbed into the noise floor and never reported.
+
+**Simulated results (from `test/test_dsp.cpp`)**
+- Accuracy is within 0.25 mph from 22 to 120 mph, with a realistic drag slowdown modeled. Readings run about 0.2 mph low because the first frames are smeared over 41 ms.
+- There were zero false pitches in 120 s of noise, and none when a strong fan switched on.
+- Detection is reliable down to about −9 dB per-sample SNR. Below that, it catches the ball late in flight and reads low, then drops out.
+
+---
+
+## Bring-up
+
+1. **Before connecting the CDM324**, set `PRINT_LEVELS 1`. The ADC mean should read about 2048 (VREF).
+2. **Connect the module** and wave your hand at it. With `PRINT_FRAMES 1` you should see nothing, because a hand is under the 20 mph floor. Flick your hand fast, or swing a stick, to get readings.
+3. **Set the gain.** Start RV1 low, then turn it up until the noise floor in `PRINT_LEVELS` is a few counts of jitter at rest. Back it off if a close throw clips at 0/4095. Light clipping still reads correctly, since the frequency survives, but it adds harmonics.
+4. **Check calibration.** Drive a car at a steady GPS speed straight toward the gun, or play a 6,475 Hz tone into stage 1. That tone should read 90.0 mph.
+5. **Aim it.** Put the gun directly behind the catcher, or behind the pitcher, in line with the ball's path. At 10° off it reads 1.5% low, and at 20° off it reads 6% low. If you can't get in line, set `cfg.cosineAngleDeg`.
+
+---
+
+## Range
+
+A bare CDM324's patch antenna is broad, and a baseball reflects very little, so expect roughly 5–10 m of reliable range at first (a rough estimate, not measured). That's enough from behind the catcher, though the release point will be at the edge.
+
+Ways to extend range, in order of payoff:
+- **A horn antenna** on the module. A small 3D-printed horn lined with copper tape, or a commercial 20 dBi K-band horn, gives the biggest range gain.
+- **Lowering `cfg.snrDb` to 10–11**, which is worth about 20% more range (range goes with the fourth root of SNR). Watch for ghost readings.
+- **A quieter front end.** Use an OPA2365 or AD8656 in stage 1, and keep the IF lead under 2 cm or shielded.
+- **A longer FFT** (`kN = 2048`) for more processing gain. The trade-off is coarser time resolution.
+
+## Known limits
+
+- The CDM324 is single-channel, so it can't tell incoming from outgoing. It will also read a throw back to the pitcher.
+- If a fan switches on, pitches thrown in the next ~2.5 s may be missed while it's being absorbed.
+- If the gun only catches the ball late in flight (out of range at release), it reads the slower late speed, just like a commercial gun at its limit.
