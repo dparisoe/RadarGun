@@ -26,6 +26,10 @@
 #define PRINT_FRAMES  0   // 1 = print every frame detection (for tuning gain/threshold)
 #define PRINT_LEVELS  0   // 1 = print ADC min/max/mean once a second (check bias & clipping)
 
+#ifndef BATTERY
+#define BATTERY       0   // 1 = built-in battery option: show charge level (cell on A1 / pin 15)
+#endif
+
 // Used only until a calibration has been saved on the gun (hold both buttons).
 #define CALIBRATION   1.000f
 
@@ -63,14 +67,68 @@ static uint32_t nextEnd = radar::kN;             // writeCount at which next fra
 static uint32_t overruns = 0;
 static bool readyShown = false;
 
+#if BATTERY
+constexpr int kBatPin = A1;                  // pin 15: cell through a 1 M / 1 M divider + 100 nF
+constexpr uint32_t kBatEvery = 50000;        // one battery reading every 2 s, taken by the ISR
+static volatile uint16_t batRaw = 0;
+static volatile uint32_t batReads = 0;
+#endif
+
 // ---------------------------------------------------------------------------
 void sampleIsr() {
-  ring[writeCount & (kRing - 1)] = analogRead(kAdcPin);
-  writeCount = writeCount + 1;
+  const uint32_t i = writeCount;
+#if BATTERY
+  // The ADC belongs to this ISR, so the battery is read here: once every 2 s one
+  // conversion goes to the battery pin and the previous radar sample is repeated.
+  static uint32_t batTick = 0;
+  if (++batTick >= kBatEvery) {
+    batTick = 0;
+    batRaw = analogRead(kBatPin);
+    batReads = batReads + 1;
+    ring[i & (kRing - 1)] = ring[(i - 1) & (kRing - 1)];
+    writeCount = i + 1;
+    return;
+  }
+#endif
+  ring[i & (kRing - 1)] = analogRead(kAdcPin);
+  writeCount = i + 1;
 }
 
 static float toDisplayUnits(float mph) { return SHOW_KMH ? mph * 1.609344f : mph; }
 static const char* unitName() { return SHOW_KMH ? "km/h" : "mph"; }
+
+// ---------------- Battery level (BATTERY 1) ----------------
+#if BATTERY
+constexpr float kBatDivider = 2.0f;          // 1 M / 1 M
+constexpr float kBatCal = 1.000f;            // multimeter volts / shown volts, if you want it exact
+static float batVolts = 0.0f;                // smoothed cell voltage; 0 until the first reading
+static int batPct = -1;                      // shown in 5% steps; -1 until the first reading
+static bool lowWarned = false;
+
+// Rough resting-voltage curve for a 1S LiPo. Reads high while charging.
+static int percentFromVolts(float v) {
+  static const float vt[] = {3.40f, 3.50f, 3.60f, 3.65f, 3.70f, 3.75f, 3.80f, 3.90f, 4.00f, 4.10f, 4.20f};
+  static const int pt[] = {0, 5, 10, 20, 30, 40, 50, 65, 80, 90, 100};
+  if (v <= vt[0]) return 0;
+  for (int k = 1; k < 11; ++k)
+    if (v < vt[k]) return pt[k - 1] + (int)((pt[k] - pt[k - 1]) * (v - vt[k - 1]) / (vt[k] - vt[k - 1]));
+  return 100;
+}
+#endif
+
+// Small battery figure in the top-right corner (live, summary and message screens).
+static void drawBattery() {
+#if BATTERY && USE_OLED
+  if (batPct < 0) return;
+  char b[8];
+  if (batPct <= 5) snprintf(b, sizeof b, "LOW");
+  else snprintf(b, sizeof b, "%d%%", batPct);
+  oled.setTextSize(1);
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setCursor(128 - 6 * (int16_t)strlen(b), 0);
+  oled.print(b);
+#endif
+}
 
 // Large text fits 10 characters per line; longer messages wrap at a space.
 static void showMessage(const char* msg) {
@@ -93,6 +151,7 @@ static void showMessage(const char* msg) {
     oled.setCursor(0, 24);
     oled.print(msg);
   }
+  drawBattery();
   oled.display();
 #endif
   Serial.println(msg);
@@ -141,6 +200,7 @@ static void drawSpeed(float mph, const char* top, const char* bottom) {
   oled.setTextSize(1);
   oled.setCursor(0, 56);
   oled.print(bottom);
+  if (screen == Screen::Live) drawBattery();     // the browse line is too long to share
   oled.display();
 }
 #endif
@@ -213,6 +273,7 @@ static void render() {
     oled.setCursor(0, 56);
     oled.printf("N %lu   Last5 %.1f", (unsigned long)history.total(),
                 toDisplayUnits(history.avgMph(5)));
+    drawBattery();
     oled.display();
   }
 #endif
@@ -454,6 +515,11 @@ static void handleSerial() {
     else if (!strcmp(line, "list")) printList();
     else if (!strcmp(line, "clear")) { history.clear(); screen = Screen::Live; render(); Serial.println("History cleared."); }
     else if (!strcmp(line, "cal")) Serial.printf("Calibration factor %.4f\n", (double)cfg.calibration);
+#if BATTERY
+    else if (!strcmp(line, "bat")) Serial.printf("Battery %.2f V (%d%%)\n", (double)batVolts, batPct);
+#else
+    else if (!strcmp(line, "bat")) Serial.println("No battery option (BATTERY 0)");
+#endif
     else if (!strcmp(line, "cal reset")) {
       saveCalibration(1.0f); applyCalibration(1.0f); Serial.println("Calibration reset to 1.0000");
     } else if (!strncmp(line, "cal ", 4)) {
@@ -464,14 +530,40 @@ static void handleSerial() {
         Serial.printf("Refused: %.4f is outside %.2f-%.2f\n", (double)f,
                       (double)radar::Calibrator::kMinFactor, (double)radar::Calibrator::kMaxFactor);
       }
-    } else if (line[0]) Serial.println("Commands: list, csv, clear, cal, cal reset, cal <factor>");
+    } else if (line[0]) Serial.println("Commands: list, csv, clear, cal, cal reset, cal <factor>, bat");
   }
 }
+
+// ---------------- Battery level updates ----------------
+#if BATTERY
+static void batteryUpdate() {
+  static uint32_t seen = 0;
+  const uint32_t n = batReads;
+  if (n == seen) return;
+  seen = n;
+  const float v = batRaw / 4095.0f * 3.3f * kBatDivider * kBatCal;
+  batVolts = batVolts == 0.0f ? v : batVolts + 0.3f * (v - batVolts);
+  const int pct = percentFromVolts(batVolts) / 5 * 5;
+  if (batVolts < 3.45f && !lowWarned) {
+    lowWarned = true;
+    Serial.printf("LOW BATTERY: %.2f V\n", (double)batVolts);
+    if (!inCalibration()) toast("LOW BATTERY");
+  }
+  if (batVolts > 3.70f) lowWarned = false;     // charged again
+  if (pct != batPct) {
+    batPct = pct;
+    if (toastUntil == 0 && (screen == Screen::Live || screen == Screen::Summary)) render();
+  }
+}
+#endif
 
 // ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
   pinMode(kAdcPin, INPUT_DISABLE);   // Teensy 4 pad keeper glitches near mid-rail, right where the signal idles
+#if BATTERY
+  pinMode(kBatPin, INPUT_DISABLE);
+#endif
   analogReadResolution(12);
   analogReadAveraging(1);
 
@@ -501,6 +593,9 @@ void setup() {
 void loop() {
   handleButtons();
   handleSerial();
+#if BATTERY
+  batteryUpdate();
+#endif
 
   noInterrupts();
   const uint32_t wc = writeCount;

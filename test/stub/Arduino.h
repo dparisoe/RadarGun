@@ -8,6 +8,7 @@
 #include <algorithm>
 using std::min; using std::max;
 #define A0 14
+#define A1 15
 #define INPUT_DISABLE 5
 #define INPUT_PULLUP 2
 #define LOW 0
@@ -17,7 +18,8 @@ inline int g_pin[64];
 inline void pinMode(int p, int m){ if (m==INPUT_PULLUP) g_pin[p]=HIGH; }
 inline int digitalRead(int p){ return g_pin[p]; }
 #include <cstdlib>
-inline int analogRead(int){return 2048;}
+inline int g_adc[64];
+inline int analogRead(int p){ return g_adc[p] ? g_adc[p] : 2048; }
 inline void analogReadResolution(int){} inline void analogReadAveraging(int){}
 inline void noInterrupts(){} inline void interrupts(){}
 inline uint32_t millis(){return g_millis;}

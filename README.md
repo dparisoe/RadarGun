@@ -123,6 +123,7 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 | `calibration.h` | Car-test calibration: fits each drive-by to get the true speed |
 | `test/test_dsp.cpp` | DSP simulation test: `g++ -O2 -std=c++17 test/test_dsp.cpp -o t && ./t` |
 | `test/test_ui.cpp` | Sketch test (history, buttons, screens, serial): `g++ -std=gnu++17 -Itest/stub -I. test/test_ui.cpp -o u && ./u` |
+| `test/test_battery.cpp` | Battery option test: `g++ -std=gnu++17 -Itest/stub -I. test/test_battery.cpp -o b && ./b` |
 
 **Libraries:** Adafruit_SSD1306 and Adafruit_GFX (only if `USE_OLED 1`).
 **Board:** Teensy 4.0, CPU 600 MHz.
@@ -141,6 +142,10 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 - Detection is reliable down to about −9 dB per-sample SNR. Below that, it catches the ball late in flight and reads low, then drops out.
 
 ---
+
+## Power
+
+By default the gun runs from USB: a power bank in the field, roughly 170 mA (an estimate). For a built-in battery (Adafruit PowerBoost 1000C and a LiPo, about 4 hours per 1,000 mAh, case 39.3 mm thick), see "Optional: built-in battery" in [BUILD.md](BUILD.md) and set `BATTERY 1`.
 
 ## Using it
 

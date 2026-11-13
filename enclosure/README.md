@@ -17,6 +17,9 @@ An optional horn for extra range is described at the end.
 | `front_shell_horn.stl` | 1 | Optional: front shell for the horn (open window, through-bolts) |
 | `horn_48.stl` / `horn_36.stl` | 1 | Optional: the horn, two sizes |
 | `radar_gun_enclosure_horn.step` | — | Assembly with the 48 mm horn |
+| `front_shell_battery.stl` | 1 | Optional: front shell with a battery bay (use instead of `front_shell.stl`) |
+| `front_shell_horn_battery.stl` | 1 | Optional: horn and battery together |
+| `radar_gun_enclosure_battery.step` | — | Assembly with the battery bay, PowerBoost, LiPo and switch |
 | `enclosure.py` | — | CadQuery source; every dimension is a named value at the top |
 
 ## Measure before you print
@@ -109,3 +112,17 @@ Each of the four inside faces is a trapezoid. Cut each piece about 2 mm wider on
 2. The module rests on a 1.3 mm ledge around the opening and is clamped by the strap as before.
 3. Replace the two M3 × 6 strap screws with **2× M3 × 16 screws and 2× M3 nuts**. They run from the horn flange through the case wall, the bosses and the strap, with the nuts on the strap.
 4. Expect to turn the amp gain down a little, since the horn also makes nearby reflections stronger.
+
+## Battery bay (optional)
+
+The battery front shells add a 9.5 mm bay under the board for an Adafruit PowerBoost 1000C and a 1S LiPo. The case becomes 56.8 × 112.8 × 39.3 mm; the rear cover, straps and screws are unchanged.
+
+![Battery variant](preview_battery.png)
+
+| Part | Where it goes | Space |
+|---|---|---|
+| PowerBoost 1000C, no USB-A jack | Bottom of the bay on two 1.5 mm ribs, micro-USB in the lower opening of the bottom wall | 36.5 × 23 mm board, 7.5 mm tall with its battery socket |
+| LiPo | Beyond the divider rib | Up to 40 × 43 × 8 mm |
+| Slide switch | Pocket in the right-hand rail, actuator through the side slot | SS12D00-style, 8.6 mm long body |
+
+Measure your PowerBoost and switch first; the settings are `PB_L`, `PB_W`, `SW_BODY_L` and `SW_SLOT_*` in `enclosure.py`, and `configure(battery=True)` builds this variant. The wiring and use are in [BUILD.md](../BUILD.md), "Optional: built-in battery".

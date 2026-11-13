@@ -2,7 +2,7 @@
 
 Everything needed to build the radar gun and its case. Prices are US single-unit prices as listed in November 2026, before shipping and tax. Entries marked *(est.)* weren't checked and are rough guesses.
 
-**Total: about $55–60 for the parts, plus about $10–30 for the optional horn.** Add shipping, and the kits at the end if you don't already have a parts drawer.
+**Total: about $55–60 for the parts, plus about $10–30 for the optional horn and $30–35 for the optional built-in battery.** Add shipping, and the kits at the end if you don't already have a parts drawer.
 
 You'll also need a soldering iron, a 3D printer, and filament (PLA or PETG, about 75 g, or about 105 g with the horn).
 
@@ -80,6 +80,22 @@ About $3–4 in total *(est.)*.
 **With the horn**, add 2× M3 × 16 screws and 2× M3 nuts. They replace two of the M3 × 6 screws.
 
 An M3 countersunk screw and nut kit covers all of these. Look for one with 6, 10 and 16 mm lengths, which run about $10–15 on Amazon *(est.)*. You'll use the leftovers on future projects.
+
+## Built-in battery (optional)
+
+About $30–35 extra. Skip this section to run the gun from a USB power bank instead.
+
+| Qty | Item | Price | Where |
+|---|---|---|---|
+| 1 | Adafruit PowerBoost 1000C (LiPo charger + 5 V boost, load sharing) | $19.95 | [Adafruit 2465](https://adafruit.com/products/2465), Jameco ($19.49), Pi Shop |
+| 1 | 1S 3.7 V LiPo, protected, JST-PH plug, **max 40 × 43 × 8 mm** (e.g. "803040", ~1,000 mAh) | ~$8–12 *(est.)* | Adafruit, Amazon |
+| 1 | SS12D00-style mini slide switch | ~$0.20 *(est.)* | DigiKey, Tayda, Amazon packs |
+| 2 | 1 MΩ resistor | cents | With the other resistors |
+| 1 | 100 nF ceramic capacitor | cents | With the other capacitors |
+
+- **Battery size:** the bay is 40 mm long, 43 mm wide and 8 mm deep; check the battery's listed size, not just its capacity.
+- **Battery plug:** check the polarity against the PowerBoost before plugging in. Many third-party LiPos are wired the opposite way to Adafruit's boards.
+- **Why the PowerBoost 1000C:** the smaller Adafruit bq25185 charger/boost board's boost converter can stall if more than 200 mA is drawn the instant it turns on, and the gun is close to that.
 
 ## Horn (optional, for range)
 

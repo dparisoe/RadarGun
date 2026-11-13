@@ -34,7 +34,7 @@ Gather the tools and order the parts first. The CDM324 radar module can take two
 
 ## Step 1: Print the case
 
-Print four parts from the `enclosure` folder: one `front_shell.stl`, one `rear_cover.stl` and two `strap.stl`. The STLs are already oriented, outside face down, so no supports are needed. Start the print now; it can run while you do steps 2 to 5.
+Print four parts from the `enclosure` folder: one `front_shell.stl`, one `rear_cover.stl` and two `strap.stl`. For a built-in battery, print `front_shell_battery.stl` instead; see the last section before you start. The STLs are already oriented, outside face down, so no supports are needed. Start the print now; it can run while you do steps 2 to 5.
 
 | Setting | Value |
 | --- | --- |
@@ -218,7 +218,7 @@ Notes:
 
 For the truest top speed, stand **behind the pitcher**, aimed at the catcher, in line with the throw. The ball is then closest and fastest when the gun first sees it, so its limited range only cuts off the slow end. Behind the catcher also works, but expect it to read a few mph low unless you fit the horn.
 
-**Power.** It runs on USB: plug it into a power bank. It draws roughly 170 mA (an estimate), so a 5,000 mAh bank lasts about 20 hours. Some banks switch off under light loads; if yours cuts out after a few seconds, try another.
+**Power.** Without the battery option, it runs on USB: plug it into a power bank. It draws roughly 170 mA (an estimate), so a 5,000 mAh bank lasts about 20 hours. Some banks switch off under light loads; if yours cuts out after a few seconds, try another.
 
 **Aiming.** Keep the gun in line with the ball's path. At 10° off it reads 1.5% low, and at 20° off, 6% low.
 
@@ -272,3 +272,30 @@ A copper-lined printed horn narrows the beam and roughly doubles the useful rang
 5. **Re-check the gain.** The horn also strengthens nearby reflections, so turn RV1 down if readings appear when nothing is moving.
 
 The horn doesn't change the module's frequency, so there's no need to recalibrate.
+
+## Optional: built-in battery
+
+The battery version charges through its own USB port and runs about 4 hours per 1,000 mAh of battery (an estimate from the roughly 170 mA draw). The case gets a bay under the board and grows from 29.8 to 39.3 mm thick; its length and width stay the same. Decide before step 1, because it changes the front shell you print and adds wiring in step 6.
+
+**Extra parts** (prices in `shopping.md`)
+
+- Adafruit **PowerBoost 1000C**: LiPo charger, 5 V boost and load sharing on one board
+- 1S 3.7 V LiPo with a protection circuit and a JST-PH plug, **no larger than 40 × 43 × 8 mm**, such as an "803040" (about 1,000 mAh)
+- SS12D00-style mini slide switch
+- 2× 1 MΩ resistors and a 100 nF capacitor
+
+**Changes to the build**
+
+1. **Step 1:** print `front_shell_battery.stl` instead of `front_shell.stl` (or `front_shell_horn_battery.stl` with the horn). The rear cover and straps don't change.
+2. **Cut the Teensy's VIN–VUSB pads.** They're on the underside; PJRC's pinout card marks them "cut to separate VIN from VUSB, if using battery or external power". Skip this and USB power fights the battery booster. After cutting, check there's no continuity between VIN and VUSB.
+3. **PowerBoost.** Its **5V** output goes to the Teensy's **VIN** pin and its **GND** to ground. Everything that took power from VIN before still does.
+4. **Switch.** Wire the switch's middle pin and one end pin to the PowerBoost's **EN** and **GND**. Closing the switch pulls EN to ground, which turns the 5 V off. The PowerBoost still charges the battery while it's switched off.
+5. **Battery gauge.** From the PowerBoost's **BAT** pin, a **1 MΩ** resistor to the Teensy's **A1** (pin 15), then a **1 MΩ** from A1 to ground and a **100 nF** from A1 to ground. Set `BATTERY 1` near the top of `radar_gun.ino`.
+6. **Battery.** Check the plug's polarity against the PowerBoost's markings before connecting it; many batteries from other sellers are wired the opposite way round.
+7. **Assembly.** The PowerBoost sits on its ribs at the bottom of the bay, with its micro-USB socket in the lower opening of the bottom wall. The battery goes in the space beyond the divider, and the switch drops into the pocket in the right-hand rail, actuator through the slot (a dab of hot glue holds it). Then the board goes on its rails as usual.
+
+**Using it**
+
+- **Charge** through the **lower** USB port, on the PowerBoost. Charging works whether the gun is switched on or off; a 1,000 mAh battery takes roughly 1–2 hours.
+- **Connect to a computer** through the **upper** port, on the Teensy, for uploads and downloads. **Switch the gun on first**: with the pads cut, that port no longer powers the Teensy.
+- **Battery level** shows in the top-right corner of the live, summary and message screens, in 5% steps. It reads high while charging. Below 3.45 V the gun shows `LOW BATTERY`; type `bat` in a serial terminal for the exact voltage.

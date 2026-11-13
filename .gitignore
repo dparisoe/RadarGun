@@ -1,4 +1,5 @@
 *.o
 __pycache__/
+test_battery
 test_dsp
 test_ui
