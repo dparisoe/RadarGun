@@ -16,11 +16,13 @@ You'll also need a soldering iron, a 3D printer, and filament (PLA or PETG, abou
 | 1 | Pin headers + sockets for the Teensy (2× 14-pin each) | — | $2.36 | [PJRC](https://www.pjrc.com/store/) |
 | 1 | CDM324 24 GHz radar module | CDM324 | $10–18 | [Abra Electronics](https://abra-electronics.com/sensors/sensors-proximity-en/mw-sens-1-125ghz-microwave-radar-automatic-face-recognition-cdm324.html) $12.69, or eBay ~$9.60 + $8 shipping from China |
 | 1 | 0.96" SSD1306 OLED, 128×64, I²C | — | ~$5.50 | Amazon (DIYmall 2-pack, $10.99), eBay |
+| 2 | 7 mm panel-mount momentary push button, normally open (PBS-110 style) | — | ~$1 each *(est.)* | Amazon or eBay packs of 10 for ~$6–8 *(est.)*, Tayda, DigiKey |
 
 - **Teensy price:** PJRC sometimes runs a Black Friday sale. Their 2024 sale had the Teensy 4.0 at $16.99.
 - **Teensy headers:** the sockets let you pull the Teensy out, and the case is sized for them. If you solder the Teensy straight to the board, change one setting in the enclosure (see `enclosure/README.md`).
 - **CDM324:** this is the only part that's hard to get from a big US distributor.
 - **OLED:** check the listing says SSD1306, not SH1106, since the firmware is written for the SSD1306. Get the I²C version with 4 pins (GND, VCC, SCL, SDA).
+- **Buttons:** get *momentary* (not latching), *normally open*, with a 7 mm threaded body and nut. Check the listing's depth below the panel is 15 mm or less.
 
 ## Chips
 

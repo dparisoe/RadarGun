@@ -25,6 +25,9 @@ OLED_STACK = 3.6         # lid face to back of OLED board (glass + PCB + parts)
 USB_ABOVE_BOARD = 13.9   # USB centre above perfboard top. Socketed Teensy: 13.9.
                          # Soldered straight to the board on pin headers: 5.4.
 USB_W, USB_H = 15.0, 10.0                     # opening for the plug's moulded body
+BUTTON_HOLE = 7.2        # panel-mount 7 mm momentary push button (PBS-110 style)
+BUTTON_DEPTH = 15.0      # how far the button body + nut + lugs reach below the lid
+BUTTON_X, BUTTON_Y = 11.0, 54.0               # +/-X: left = older, right = newer
 
 # ---------------- Case ----------------
 WALL = 2.4
@@ -167,6 +170,15 @@ def rear_cover():
              .workplane(offset=1.25).rect(OLED_WIN_W + 2.4, OLED_WIN_H + 2.4).loft())
     lid = lid.cut(win).cut(bevel)
 
+    # two buttons below the screen, with small engraved arrows above them
+    for m in (1, -1):
+        lid = lid.cut(cyl(m * BUTTON_X, BUTTON_Y, DEPTH - 1, DEPTH + WALL + 1, BUTTON_HOLE / 2))
+        tip, base = m * (BUTTON_X + 2.6), m * (BUTTON_X - 2.6)
+        y = BUTTON_Y + BUTTON_HOLE / 2 + 4.0
+        arrow = (cq.Workplane("XY").workplane(offset=DEPTH + WALL - 0.6)
+                 .polyline([(tip, y), (base, y + 2.4), (base, y - 2.4)]).close().extrude(1))
+        lid = lid.cut(arrow)
+
     # countersunk screw holes
     pts = [(m * SCREW_X, y) for m in (1, -1) for y in SCREW_Y]
     lid = (lid.faces(">Z").workplane(origin=(0, 0, DEPTH + WALL)).pushPoints(pts)
@@ -232,6 +244,8 @@ def components():
     c["oled"] = box(-13.65, 13.65, OLED_Y - 13.9, OLED_Y + 13.9, DEPTH - OLED_STACK, DEPTH)
     c["radar_strap"] = strap().translate((0, RADAR_Y, RADAR_T - 1.8))
     c["oled_strap"] = strap().translate((0, OLED_Y, DEPTH - OLED_STACK - STRAP_T))
+    for m, n in ((-1, "button_prev"), (1, "button_next")):
+        c[n] = cyl(m * BUTTON_X, BUTTON_Y, DEPTH - BUTTON_DEPTH, DEPTH, 4.5)        # body, nut, lugs
     return c
 
 

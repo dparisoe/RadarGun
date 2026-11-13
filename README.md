@@ -39,6 +39,7 @@ For prices and where to buy, see [shopping.md](shopping.md).
 | — | 10 µF + 100 nF | At U1 and U2 |
 | — | SSD1306 128×64 I²C OLED | Optional |
 | — | 5×7 cm perfboard | The printed case in `enclosure/` is sized for it |
+| — | 2× 7 mm panel-mount momentary push buttons | Browse the pitch history |
 
 ---
 
@@ -90,6 +91,15 @@ U1B OUT ── R6 1k ──┬── Teensy A0
                    └── C5 10nF ── GND        (16 kHz pole)
 ```
 
+### Buttons
+
+```
+Teensy pin 2 ── button PREV (left)  ── GND
+Teensy pin 3 ── button NEXT (right) ── GND
+```
+
+The firmware turns on the internal pull-ups, so no resistors are needed. Run the button GND wires back to the Teensy's GND pin, not to the analog ground.
+
 Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the Teensy.
 
 **Why it's built this way**
@@ -104,9 +114,12 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 
 | File | What it does |
 |---|---|
-| `radar_gun.ino` | Sampling ISR, ring buffer, OLED and Serial output |
+| `radar_gun.ino` | Sampling ISR, screens, buttons, serial commands |
 | `doppler_dsp.h` | FFT, detection, and the pitch tracker (pure C++) |
-| `test/test_dsp.cpp` | PC simulation test: `g++ -O2 -std=c++17 test/test_dsp.cpp -o t && ./t` |
+| `pitch_history.h` | The last 50 pitches, kept in RAM until power-off |
+| `tools/download.html` | Browser page that downloads the pitches over USB |
+| `test/test_dsp.cpp` | DSP simulation test: `g++ -O2 -std=c++17 test/test_dsp.cpp -o t && ./t` |
+| `test/test_ui.cpp` | Sketch test (history, buttons, screens, serial): `g++ -std=gnu++17 -Itest/stub -I. test/test_ui.cpp -o u && ./u` |
 
 **Libraries:** Adafruit_SSD1306 and Adafruit_GFX (only if `USE_OLED 1`).
 **Board:** Teensy 4.0, CPU 600 MHz.
@@ -125,6 +138,31 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 - Detection is reliable down to about −9 dB per-sample SNR. Below that, it catches the ball late in flight and reads low, then drops out.
 
 ---
+
+## Using it
+
+The gun keeps the **last 50 pitches** while it's on. They're lost at power-off, so download them before you unplug.
+To keep a different number, change `kHistorySize` in `radar_gun.ino`; each pitch uses about 20 bytes of RAM.
+
+**Screen and buttons**
+
+| Do this | What happens |
+|---|---|
+| Throw | The new speed shows large, with its pitch number (`#12`) |
+| Tap **◀ (left)** | Step back to an older pitch. The top line shows `< #11 (11 of 12) >` and the bottom shows how long ago it was |
+| Tap **▶ (right)** | Step forward. Tapping past the newest pitch returns to live |
+| Hold **◀** | Session summary: top speed, average, pitch count, average of the last 5 |
+| Hold **▶** | Back to live |
+
+A new pitch always jumps back to live so you never miss a reading. After 30 s without a button press, the screen also returns to live.
+
+**Downloading**
+
+- **Browser:** open `tools/download.html` in desktop Chrome or Edge, plug the gun in by USB, and click **Connect**. It lists the pitches with clock times and saves them as CSV. The gun has no clock, so the page works out each pitch's time from how long ago it was thrown.
+- **Any serial terminal** (Arduino Serial Monitor, 115200 baud):
+  - `list` shows a readable table, newest first, with top, average and last-5.
+  - `csv` prints the history as CSV, oldest first.
+  - `clear` deletes the history.
 
 ## Bring-up
 

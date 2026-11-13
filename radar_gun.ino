@@ -6,9 +6,14 @@
 // buffer. The main loop pulls a 1024-sample frame every 256 new samples and runs
 // it through radar::SpeedEstimator (FFT) and radar::PitchTracker.
 //
+// The last kHistorySize pitches are kept in RAM until power-off. Two buttons
+// step through them on the OLED, and the "csv" serial command downloads them
+// (tools/download.html does that from a browser).
+//
 // Libraries (only if USE_OLED): Adafruit_SSD1306, Adafruit_GFX.
 
 #include "doppler_dsp.h"
+#include "pitch_history.h"
 
 // ---------------- Options ----------------
 #define USE_OLED      1   // 128x64 SSD1306 I2C display (SDA 18, SCL 19, addr 0x3C)
@@ -19,6 +24,13 @@
 
 // Calibration: true speed / speed shown in CAL_MODE with this set to 1.0. See README.
 #define CALIBRATION   1.000f
+
+// Buttons: momentary, between the pin and GND (internal pull-ups).
+constexpr int kBtnPrev = 2;      // left:  older pitch;  hold = session summary
+constexpr int kBtnNext = 3;      // right: newer pitch;  hold = back to live
+constexpr int kHistorySize = 50; // pitches kept until power-off
+constexpr uint32_t kLongPressMs = 700;
+constexpr uint32_t kBrowseTimeoutMs = 30000;   // drop back to live after this long idle
 
 #if USE_OLED
 #include <Wire.h>
@@ -48,8 +60,8 @@ void sampleIsr() {
   writeCount = writeCount + 1;
 }
 
-static float toDisplayUnits(float mph) { return SHOW_KMH ? mph * 1.609344f : mph; }
-static const char* unitName() { return SHOW_KMH ? "km/h" : "mph"; }
+[[maybe_unused]] static float toDisplayUnits(float mph) { return SHOW_KMH ? mph * 1.609344f : mph; }
+[[maybe_unused]] static const char* unitName() { return SHOW_KMH ? "km/h" : "mph"; }
 
 static void showMessage(const char* msg) {
 #if USE_OLED
@@ -63,25 +75,186 @@ static void showMessage(const char* msg) {
   Serial.println(msg);
 }
 
-[[maybe_unused]] static void showPitch(const radar::Pitch& p) {
-  const float v = toDisplayUnits(p.mph);
-  Serial.printf("PITCH %.1f %s   (%d frames, %.0f ms, best SNR %.1f dB, overruns %lu)\n",
-                v, unitName(), p.hits, p.durationMs, p.snrDb, (unsigned long)overruns);
+#if !CAL_MODE
+// ---------------- Pitch history and screens ----------------
+radar::PitchHistory<kHistorySize> history;
+
+enum class Screen { Live, Browse, Summary };
+static Screen screen = Screen::Live;
+static int browseIdx = 0;                 // 0 = newest
+static uint32_t lastButtonMs = 0;
+
+static void formatAgo(uint32_t ms, char* out, size_t n) {
+  const uint32_t s = ms / 1000;
+  if (s < 60) snprintf(out, n, "%lus ago", (unsigned long)s);
+  else if (s < 3600) snprintf(out, n, "%lum%02lus ago", (unsigned long)(s / 60), (unsigned long)(s % 60));
+  else snprintf(out, n, "%luh%02lum ago", (unsigned long)(s / 3600), (unsigned long)((s / 60) % 60));
+}
+
 #if USE_OLED
+// Big speed in the middle, a small line above and below.
+static void drawSpeed(float mph, const char* top, const char* bottom) {
   char buf[8];
-  snprintf(buf, sizeof buf, "%.1f", v);
+  snprintf(buf, sizeof buf, "%.1f", toDisplayUnits(mph));
   oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
+  oled.setTextSize(1);
+  oled.setCursor(0, 0);
+  oled.print(top);
   oled.setTextSize(4);                          // 24 px per char
   int16_t x = (128 - (int16_t)strlen(buf) * 24) / 2;
-  oled.setCursor(x < 0 ? 0 : x, 8);
+  oled.setCursor(x < 0 ? 0 : x, 14);
   oled.print(buf);
   oled.setTextSize(1);
-  oled.setCursor(0, 54);
-  oled.printf("%s  SNR %.0fdB", unitName(), p.snrDb);
+  oled.setCursor(0, 56);
+  oled.print(bottom);
   oled.display();
+}
+#endif
+
+static void render() {
+#if USE_OLED
+  char top[32], bottom[32], ago[16];
+  if (screen == Screen::Live) {
+    if (history.empty()) { showMessage(readyShown ? "READY" : "WARMUP"); return; }
+    const radar::PitchRecord& r = history.recent(0);
+    snprintf(top, sizeof top, "#%lu", (unsigned long)r.number);
+    snprintf(bottom, sizeof bottom, "%s  SNR %.0fdB", unitName(), r.snrDb);
+    drawSpeed(r.mph, top, bottom);
+  } else if (screen == Screen::Browse) {
+    const radar::PitchRecord& r = history.recent(browseIdx);
+    formatAgo(millis() - r.timeMs, ago, sizeof ago);
+    snprintf(top, sizeof top, "< #%lu  (%d of %d) >", (unsigned long)r.number,
+             history.size() - browseIdx, history.size());
+    snprintf(bottom, sizeof bottom, "%s  %s", unitName(), ago);
+    drawSpeed(r.mph, top, bottom);
+  } else {
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE);
+    oled.setTextSize(1);
+    oled.setCursor(0, 0);
+    oled.printf("SESSION  (%s)", unitName());
+    oled.setTextSize(2);
+    oled.setCursor(0, 14);
+    oled.printf("Top %.1f", toDisplayUnits(history.maxMph()));
+    oled.setCursor(0, 34);
+    oled.printf("Avg %.1f", toDisplayUnits(history.avgMph()));
+    oled.setTextSize(1);
+    oled.setCursor(0, 56);
+    oled.printf("N %lu   Last5 %.1f", (unsigned long)history.total(),
+                toDisplayUnits(history.avgMph(5)));
+    oled.display();
+  }
 #endif
 }
+
+static void recordPitch(const radar::Pitch& p) {
+  radar::PitchRecord r;
+  r.timeMs = millis();
+  r.mph = p.mph;
+  r.snrDb = p.snrDb;
+  r.frames = (uint16_t)p.hits;
+  r.durationMs = (uint16_t)p.durationMs;
+  const radar::PitchRecord& s = history.add(r);
+  Serial.printf("PITCH #%lu %.1f %s   (%d frames, %.0f ms, best SNR %.1f dB, overruns %lu)\n",
+                (unsigned long)s.number, toDisplayUnits(s.mph), unitName(), p.hits, p.durationMs,
+                p.snrDb, (unsigned long)overruns);
+  screen = Screen::Live;                        // always show a new pitch
+  render();
+}
+
+// ---------------- Buttons ----------------
+struct Button {
+  int pin;
+  bool down = false, rawLast = false, longFired = false;
+  uint32_t changedMs = 0, pressedMs = 0;
+  enum Event { None, Short, Long };
+
+  Event poll(uint32_t now) {
+    const bool raw = digitalRead(pin) == LOW;
+    if (raw != rawLast) { rawLast = raw; changedMs = now; }
+    if (now - changedMs < 20 || raw == down) {           // 20 ms debounce
+      if (down && !longFired && now - pressedMs >= kLongPressMs) { longFired = true; return Long; }
+      return None;
+    }
+    down = raw;
+    if (down) { pressedMs = now; longFired = false; return None; }
+    return longFired ? None : Short;                     // short press fires on release
+  }
+};
+static Button btnPrev{kBtnPrev}, btnNext{kBtnNext};
+
+static void handleButtons() {
+  const uint32_t now = millis();
+  const Button::Event prev = btnPrev.poll(now), next = btnNext.poll(now);
+  if (prev == Button::None && next == Button::None) {
+    if (screen != Screen::Live && now - lastButtonMs > kBrowseTimeoutMs) { screen = Screen::Live; render(); }
+    return;
+  }
+  lastButtonMs = now;
+  if (history.empty()) { showMessage("NO PITCHES"); return; }
+
+  if (prev == Button::Long) {
+    screen = Screen::Summary;
+  } else if (next == Button::Long) {
+    screen = Screen::Live;
+  } else if (prev == Button::Short) {
+    if (screen == Screen::Browse) { if (browseIdx < history.size() - 1) ++browseIdx; }
+    else { screen = Screen::Browse; browseIdx = history.size() > 1 ? 1 : 0; }   // live shows #0 already
+  } else if (next == Button::Short) {
+    if (screen == Screen::Browse && browseIdx > 0) --browseIdx;
+    else screen = Screen::Live;
+  }
+  render();
+}
+
+// ---------------- Serial commands ----------------
+// help | list | csv | clear
+static void printCsv() {
+  const uint32_t now = millis();
+  Serial.printf("# radargun-csv v1 uptime_ms=%lu count=%d total=%lu calibration=%.4f\n",
+                (unsigned long)now, history.size(), (unsigned long)history.total(), (double)cfg.calibration);
+  Serial.println("pitch,mph,kmh,ms_ago,snr_db,frames,duration_ms");
+  for (int i = history.size() - 1; i >= 0; --i) {              // oldest first
+    const radar::PitchRecord& r = history.recent(i);
+    Serial.printf("%lu,%.1f,%.1f,%lu,%.1f,%u,%u\n", (unsigned long)r.number, r.mph, r.mph * 1.609344f,
+                  (unsigned long)(now - r.timeMs), r.snrDb, (unsigned)r.frames, (unsigned)r.durationMs);
+  }
+  Serial.println("# end");
+}
+
+static void printList() {
+  if (history.empty()) { Serial.println("No pitches yet."); return; }
+  char ago[16];
+  Serial.printf("Last %d of %lu pitches (newest first), %s:\n", history.size(),
+                (unsigned long)history.total(), unitName());
+  for (int i = 0; i < history.size(); ++i) {
+    const radar::PitchRecord& r = history.recent(i);
+    formatAgo(millis() - r.timeMs, ago, sizeof ago);
+    Serial.printf("  #%-4lu %6.1f   %-12s SNR %4.1f dB\n", (unsigned long)r.number,
+                  toDisplayUnits(r.mph), ago, r.snrDb);
+  }
+  Serial.printf("Top %.1f  Avg %.1f  Last5 %.1f\n", toDisplayUnits(history.maxMph()),
+                toDisplayUnits(history.avgMph()), toDisplayUnits(history.avgMph(5)));
+}
+
+static void handleSerial() {
+  static char line[32];
+  static size_t len = 0;
+  while (Serial.available() > 0) {
+    const char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c != '\n') { if (len < sizeof line - 1) line[len++] = c; continue; }
+    line[len] = 0;
+    len = 0;
+    if (!strcmp(line, "csv")) printCsv();
+    else if (!strcmp(line, "list")) printList();
+    else if (!strcmp(line, "clear")) { history.clear(); screen = Screen::Live; render(); Serial.println("History cleared."); }
+    else if (line[0]) Serial.println("Commands: list, csv, clear");
+  }
+}
+
+#endif  // !CAL_MODE
 
 #if CAL_MODE
 // Averages every detection of a steady target. Prints a running average every
@@ -138,6 +311,8 @@ void setup() {
 #endif
   est.begin(cfg);
   tracker.begin(cfg);
+  pinMode(kBtnPrev, INPUT_PULLUP);
+  pinMode(kBtnNext, INPUT_PULLUP);
 
 #if USE_OLED
   Wire.begin();
@@ -151,6 +326,11 @@ void setup() {
 }
 
 void loop() {
+#if !CAL_MODE
+  handleButtons();
+  handleSerial();
+#endif
+
   noInterrupts();
   const uint32_t wc = writeCount;
   interrupts();
@@ -183,7 +363,11 @@ void loop() {
 
   if (!readyShown && est.ready()) {
     readyShown = true;
+#if CAL_MODE
     showMessage("READY");
+#else
+    if (history.empty()) showMessage("READY");
+#endif
   }
 
 #if PRINT_FRAMES
@@ -194,6 +378,6 @@ void loop() {
   calibrationUpdate(d);
 #else
   radar::Pitch p;
-  if (tracker.update(d, p)) showPitch(p);
+  if (tracker.update(d, p)) recordPitch(p);
 #endif
 }

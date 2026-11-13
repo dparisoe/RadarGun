@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RadarGun — Download pitches</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e3e1db; --accent:#1f5f8b; --warn:#9b2c2c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#171716; --card:#222220; --ink:#ecebe7; --muted:#9a9993; --line:#34332f; --accent:#6aa9d6; --warn:#e07a7a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:760px; margin:0 auto; padding:28px 18px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { margin:0 0 22px; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  button { font:inherit; padding:9px 15px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--warn); }
+  button:disabled { opacity:.45; cursor:default; }
+  #status { color:var(--muted); font-size:14px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:4px; }
+  .stat { border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  .stat span { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
+  th { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .unsupported { border-color:var(--warn); }
+  .hidden { display:none; }
+  code { font-size:13px; }
+  @media (max-width:560px) { .stats { grid-template-columns:repeat(2,1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>RadarGun pitch download</h1>
+  <p class="sub">Plug the radar gun into this computer by USB, connect, and save the pitches it has stored since it was switched on.</p>
+
+  <div id="unsupported" class="card unsupported hidden">
+    This browser can't talk to USB serial devices. Use desktop <b>Chrome</b> or <b>Edge</b>, or open the Arduino
+    Serial Monitor, type <code>csv</code> and copy the output.
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="connect" class="primary">Connect</button>
+      <button id="read" disabled>Read pitches</button>
+      <button id="save" disabled>Save CSV</button>
+      <button id="clear" class="danger" disabled>Clear on gun</button>
+    </div>
+    <p id="status">Not connected.</p>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><span>Pitches</span><b id="sCount">–</b></div>
+        <div class="stat"><span>Top</span><b id="sTop">–</b></div>
+        <div class="stat"><span>Average</span><b id="sAvg">–</b></div>
+        <div class="stat"><span>Last 5</span><b id="sLast5">–</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>#</th><th>Time</th><th>mph</th><th>km/h</th><th>SNR dB</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let port = null, reader = null, writer = null, pitches = [], meta = {};
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+if (!("serial" in navigator)) $("unsupported").classList.remove("hidden");
+
+function status(msg) { $("status").textContent = msg; }
+function setConnected(on) {
+  $("connect").textContent = on ? "Disconnect" : "Connect";
+  ["read", "clear"].forEach((id) => ($(id).disabled = !on));
+}
+
+$("connect").onclick = async () => {
+  if (port) { await disconnect(); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    reader = port.readable.getReader();
+    setConnected(true);
+    status("Connected. Reading…");
+    await readPitches();
+  } catch (e) {
+    status("Couldn't connect: " + e.message);
+    await disconnect(true);
+  }
+};
+
+async function disconnect(quiet) {
+  try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch (_) {}
+  try { if (writer) writer.releaseLock(); } catch (_) {}
+  try { if (port) await port.close(); } catch (_) {}
+  port = reader = writer = null;
+  setConnected(false);
+  if (!quiet) status("Disconnected.");
+}
+
+// Send a command and collect lines until `untilFn(line)` is true or time runs out.
+async function command(cmd, untilFn, timeoutMs = 4000) {
+  await writer.write(enc.encode(cmd + "\n"));
+  const lines = [];
+  let buf = "";
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const timer = new Promise((r) => setTimeout(() => r({ timeout: true }), deadline - Date.now()));
+    const res = await Promise.race([reader.read(), timer]);
+    if (res.timeout || res.done) break;
+    buf += dec.decode(res.value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).replace(/\r$/, "");
+      buf = buf.slice(i + 1);
+      lines.push(line);
+      if (untilFn(line)) return lines;
+    }
+  }
+  throw new Error("no reply from the gun (is it running the RadarGun firmware?)");
+}
+
+$("read").onclick = () => readPitches().catch((e) => status(e.message));
+
+async function readPitches() {
+  status("Reading…");
+  const lines = await command("csv", (l) => l === "# end");
+  const start = lines.findIndex((l) => l.startsWith("# radargun-csv"));
+  if (start < 0) throw new Error("unexpected reply from the gun");
+  const readAt = Date.now();
+  meta = Object.fromEntries(lines[start].split(" ").filter((t) => t.includes("=")).map((t) => t.split("=")));
+  const cols = lines[start + 1].split(",");
+  pitches = lines.slice(start + 2, lines.indexOf("# end", start))
+    .map((l) => Object.fromEntries(l.split(",").map((v, k) => [cols[k], Number(v)])))
+    .map((p) => ({ ...p, time: new Date(readAt - p.ms_ago) }));
+  render();
+  const total = Number(meta.total || pitches.length);
+  status(pitches.length
+    ? `Read ${pitches.length} pitches` + (total > pitches.length ? ` (the gun keeps the newest ${pitches.length} of ${total}).` : ".")
+    : "No pitches stored yet.");
+}
+
+function fmtTime(d) { return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); }
+
+function render() {
+  $("results").classList.toggle("hidden", pitches.length === 0);
+  $("save").disabled = pitches.length === 0;
+  if (!pitches.length) return;
+  const mph = pitches.map((p) => p.mph);
+  const avg = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+  $("sCount").textContent = meta.total || pitches.length;
+  $("sTop").textContent = Math.max(...mph).toFixed(1);
+  $("sAvg").textContent = avg(mph).toFixed(1);
+  $("sLast5").textContent = avg(mph.slice(-5)).toFixed(1);
+  $("rows").innerHTML = pitches.slice().reverse().map((p) =>
+    `<tr><td>${p.pitch}</td><td>${fmtTime(p.time)}</td><td>${p.mph.toFixed(1)}</td>` +
+    `<td>${p.kmh.toFixed(1)}</td><td>${p.snr_db.toFixed(1)}</td></tr>`).join("");
+}
+
+$("save").onclick = () => {
+  const iso = (d) => {
+    const z = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+  };
+  const head = "pitch,local_time,mph,kmh,snr_db,frames,duration_ms";
+  const body = pitches.map((p) => [p.pitch, iso(p.time), p.mph.toFixed(1), p.kmh.toFixed(1),
+                                   p.snr_db.toFixed(1), p.frames, p.duration_ms].join(","));
+  const blob = new Blob([[head, ...body].join("\n") + "\n"], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `radargun-${iso(pitches[0].time).slice(0, 16).replace(/[ :]/g, "-")}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+$("clear").onclick = async () => {
+  if (!confirm("Delete all pitches stored on the radar gun?")) return;
+  try {
+    await command("clear", (l) => l.includes("cleared"));
+    pitches = []; meta = {};
+    render();
+    status("Cleared the gun's history.");
+  } catch (e) { status(e.message); }
+};
+
+if ("serial" in navigator) navigator.serial.addEventListener("disconnect", () => { if (port) disconnect(); });
+</script>
+</body>
+</html>

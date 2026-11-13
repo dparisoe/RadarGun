@@ -42,6 +42,8 @@ If you solder the Teensy straight to the board on pin headers, set `USB_ABOVE_BO
 
 ## Hardware
 
+- 2× 7 mm panel-mount momentary push buttons (PBS-110 style), fitted through the rear cover with their nuts. Check that yours reach no more than 15 mm below the panel, including solder lugs (`BUTTON_DEPTH`).
+
 - 4× M3 × 10 countersunk screws (lid)
 - 4× M3 × 6 pan-head screws (straps)
 - A little foam tape
@@ -55,6 +57,8 @@ The screws cut their own thread in the 2.6 mm printed holes.
 - Keep parts under 19 mm tall, and under 14 mm in the top 13 mm of the board, which sits under the OLED. Lay the 100 µF capacitor on its side.
 - Solder wires straight to the CDM324 and OLED pins. Dupont connectors are too long to fit.
 - Leave the OLED wires about 8 cm long so the lid can open.
+- **Under the buttons:** the two buttons hang about 15 mm below the lid, 45.6 mm from the USB end of the board and 11 mm either side of its centre line. Keep parts in those two spots under 4 mm tall, or move the buttons with `BUTTON_X` and `BUTTON_Y`.
+- Leave the button wires about 8 cm long too.
 
 ## Assembly
 
