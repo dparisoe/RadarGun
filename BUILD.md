@@ -174,11 +174,9 @@ These tests prove each part of the signal chain on the bench, before anything is
 2. **Check the resting level.** Set `PRINT_LEVELS 1` and upload. With the radar connected and nothing moving in front of it, each line should show a mean of about 2048 (2000–2100), with min and max only a few dozen counts either side.
 3. **Tone test (electronics only).** Temporarily lift the CDM324's IF wire. Connect a phone's headphone output through a **100 kΩ** resistor to the radar input pad, with a **1 kΩ** from that pad to ground; that cuts the phone's signal about 100 times. Play a **6,475 Hz** tone from a tone-generator app at low volume, in bursts of about a second. Each burst should log `PITCH #n 90.0 mph`, give or take 0.2. Then reconnect the IF wire.
 4. **First motion.** Set `PRINT_FRAMES 1` and upload. Flick your hand fast or swing a stick 1–2 m in front of the radar's face; lines with speeds over 20 mph should appear. Slow movements shouldn't register, because anything under 20 mph is ignored.
-5. **Set the gain.** Turn RV1 up a little at a time until fast motion registers from about 5 m away. Stop if:
+5. **Set the gain.** Turn RV1 up a little at a time until fast motion registers from about 5 m away. Stop at the first sign of either of these, then back RV1 off slightly:
     - readings appear when nothing is moving, or
     - the resting min or max reaches 0 or 4095.
-
-    Then back RV1 off slightly.
 6. **Test throw.** Toss a ball firmly at the radar from a few metres. The screen should show the speed in large digits with `#1` above it.
 7. Set `PRINT_FRAMES` and `PRINT_LEVELS` back to **0** and upload again.
 
