@@ -122,7 +122,7 @@ About $30–35 extra. Skip this section to run the gun from a USB power bank ins
 
 ## Where to order
 
-- **One distributor order for the small parts.** DigiKey or Mouser covers the chips, sockets, resistors, capacitors, ferrite beads and trimmer in one order. Shipping is usually free over a minimum, so filling the cart from one place saves the most.
+- **One distributor order for the small parts.** DigiKey or Mouser covers the chips, sockets, resistors, capacitors, ferrite beads and trimmer in one order. Shipping is usually free over a minimum, so filling the cart from one place saves the most. [digikey_bom.csv](digikey_bom.csv) lists them all by manufacturer part number, with a few spares; upload it to DigiKey's BOM Manager (digikey.com/BOM) and check any line it can't match.
 - **Teensy:** buy from PJRC or an authorized reseller (RobotShop, Envistia Mall, SparkFun, Adafruit). Avoid marketplace listings at very high or very low prices.
 - **CDM324:** Abra if you want it quickly from North America, or AliExpress or eBay if you can wait 2–3 weeks.
 - **OLED, perfboard, tape, screws:** Amazon is fastest. Buy multi-packs, since spares cost almost nothing.

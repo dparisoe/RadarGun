@@ -1,0 +1,16 @@
+Quantity,Manufacturer Part Number,Manufacturer,Description,Reference,Needed per gun,Note
+3,MCP6022-I/P,Microchip,Dual op-amp rail-to-rail 10 MHz DIP-8,U1,1,
+3,MCP1700-3302E/TO,Microchip,3.3 V LDO regulator TO-92,U2,1,
+3,110-44-308-41-001000,Mill-Max,DIP-8 socket machined pin,U1 socket,1,
+10,RNMF14FTC100K,Stackpole,100k 1/4 W 1% metal film,R1 R3,2,
+10,MFR-25FBF52-10K,Yageo,10k 1/4 W 1% metal film,R5 R7 R8,3,
+10,MFR-25FBF52-1K,Yageo,1k 1/4 W 1% metal film,R2 R4 R6,3,
+2,3362P-1-104LF,Bourns,100k trimmer single-turn top adjust,RV1,1,
+3,C322C105K5R5TA7301,KEMET,1 uF 50 V X7R radial,C1,1,
+10,FG28X7R1H334KRT06,TDK,330 nF 50 V X7R radial,C2 C3,2,
+10,C315C121J1G5TA,KEMET,120 pF 100 V C0G radial,Cf1 Cf2,2,must stay C0G/NP0 if substituted
+3,FG28C0G1H103JNT06,TDK,10 nF 50 V C0G radial,C5,1,must stay C0G/NP0 if substituted
+10,FG28X7R1H104KNT06,TDK,100 nF 50 V X7R radial,decoupling,3,
+10,ESK106M035AC3AA,KEMET,10 uF 35 V electrolytic radial,C6 + decoupling,3,
+10,ECA-1AM101,Panasonic,100 uF 10 V electrolytic radial,CDM324 bulk,1,
+10,BLM31PG601SN1L,Murata,Ferrite bead 600 ohm @ 100 MHz 1206 SMD,FB1 FB2,2,1206 bridges two adjacent perfboard pads

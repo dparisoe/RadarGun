@@ -141,6 +141,28 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 - There were zero false pitches in 120 s of noise, and none when a strong fan switched on.
 - Detection is reliable down to about −9 dB per-sample SNR. Below that, it catches the ball late in flight and reads low, then drops out.
 
+### Simulator
+
+`sim/radar_sim.cpp` runs the real `radar_gun.ino` on a Windows PC, without the hardware. A simulated CDM324 signal (pitches with drag, an optional fan hum, a car drive-by) feeds the sampling ISR. The OLED is drawn in the terminal and the buttons are on the keyboard. Build it from the repo root with MinGW g++:
+
+```
+g++ -O2 -std=gnu++17 -D_USE_MATH_DEFINES -Isim/stub -Itest/stub -I. sim/radar_sim.cpp -o radar_sim.exe
+radar_sim.exe            (interactive)
+radar_sim.exe --demo     (throws three scripted pitches, prints the screens and exits)
+```
+
+| Key | Does |
+|---|---|
+| `p` / `r` | Throw a pitch at the set speed / at a random 55–95 mph |
+| `+` `-` / `[` `]` | Pitch speed ±1 / ±5 mph |
+| `a` `d` | Tap PREV / NEXT |
+| `A` `D` | Hold PREV (session summary) / NEXT (back to live) |
+| `b` | Hold both for 2 s (enter calibration, save, cancel) |
+| `c`, `<` `>` | Car drive-by for calibration, car speed ±1 mph |
+| `n`, `g` `G` | Fan hum on/off, signal strength down/up |
+| `:` | Type a serial command (`list`, `csv`, `cal 1.01`, `clear`) |
+| `q` | Quit |
+
 ---
 
 ## Power

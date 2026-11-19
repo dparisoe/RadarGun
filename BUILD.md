@@ -69,6 +69,8 @@ If the upload never starts, press the small white button on the Teensy once, and
 
 The case is built around one layout: the Teensy at the USB end, power beside it, and the amplifier at the far end next to the radar module. Mark these zones on the perfboard with a pen before you solder. All measurements are from the USB end of the 5 × 7 cm board, with the components facing you.
 
+**New to electronics?** [docs/BEGINNER_LAYOUT.md](docs/BEGINNER_LAYOUT.md) gives every part an exact hole, with drawings of both sides of the board and a tick-box checklist for steps 3 to 6. It follows the zones below and includes the same checks.
+
 | Zone | Where | Why |
 | --- | --- | --- |
 | Teensy, in sockets | Centred across the width, 0–36 mm, USB connector flush with the board edge | Lines the USB port up with the notch in the case |
