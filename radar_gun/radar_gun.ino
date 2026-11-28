@@ -13,6 +13,13 @@
 // Calibration (car test) runs on the gun: hold both buttons for 2 s. The factor
 // is saved in EEPROM and survives power-off. See README "Calibration".
 //
+// Two modes, switched by holding the left button for 4 s (saved in EEPROM):
+//   AUTO     every pitch is recorded.
+//   TRIGGER  on the live screen, hold the right button while the ball is in the
+//            air. Only a pitch seen during the hold (or just after letting go) is
+//            kept, one per hold (the fastest), so throws back to the pitcher and
+//            warm-up tosses don't fill the history.
+//
 // Libraries (only if USE_OLED): Adafruit_SSD1306, Adafruit_GFX.
 
 #include "doppler_dsp.h"
@@ -34,11 +41,16 @@
 #define CALIBRATION   1.000f
 
 // Buttons: momentary, between the pin and GND (internal pull-ups).
-constexpr int kBtnPrev = 2;      // left:  older pitch;  hold = session summary
-constexpr int kBtnNext = 3;      // right: newer pitch;  hold = back to live
+constexpr int kBtnPrev = 2;      // left:  older pitch;  hold = session summary;
+                                 //        hold 4 s = switch AUTO / TRIGGER mode
+constexpr int kBtnNext = 3;      // right: newer pitch;  hold = back to live;
+                                 //        TRIGGER mode, live screen: hold while the ball flies
                                  // both held 2 s: enter / leave calibration
 constexpr int kHistorySize = 50; // pitches kept until power-off
 constexpr uint32_t kLongPressMs = 700;
+constexpr uint32_t kModeHoldMs = 4000;     // left held this long: switch mode
+constexpr uint32_t kTriggerGraceMs = 500;  // a pitch still counts this long after letting go
+constexpr uint32_t kTriggerSlackMs = 150;  // allowance for frame and processing delay
 constexpr uint32_t kRepeatMs = 200;        // auto-repeat while held (speed entry)
 constexpr uint32_t kChordMs = 2000;        // both buttons
 constexpr uint32_t kToastMs = 2500;        // how long one-off messages stay up
@@ -168,6 +180,15 @@ static uint32_t toastUntil = 0;           // a one-off message is showing until 
 static float calEntry = 0.0f;             // GPS speed being entered, display units
 static char calStatus[24] = "";           // bottom line on the measure screen
 
+// TRIGGER mode state. A "hold" is one pull of the trigger (right button on the live screen).
+static bool triggerMode = false;
+static bool armed = false;                // trigger held right now
+static bool nextIsTrigger = false;        // the right button's current press is a trigger pull
+static uint32_t armStartMs = 0;           // last hold: when it began
+static uint32_t armEndMs = 0;             //            when it stops counting (release + grace)
+static uint32_t holdCount = 0;            // holds so far
+static uint32_t holdWithPitch = 0;        // the hold that recorded the newest pitch (0 = none)
+
 static bool inCalibration() { return screen == Screen::CalMeasure || screen == Screen::CalEnter; }
 static float fromDisplayUnits(float v) { return SHOW_KMH ? v / 1.609344f : v; }
 
@@ -209,9 +230,14 @@ static void render() {
 #if USE_OLED
   char top[32], bottom[32], ago[16];
   if (screen == Screen::Live) {
-    if (history.empty()) { showMessage(readyShown ? "READY" : "WARMUP"); return; }
+    if (armed && holdWithPitch != holdCount) { showMessage("ARMED"); return; }
+    if (history.empty()) {
+      showMessage(!readyShown ? "WARMUP" : triggerMode ? "READY TRIGGER" : "READY");
+      return;
+    }
     const radar::PitchRecord& r = history.recent(0);
-    snprintf(top, sizeof top, "#%lu", (unsigned long)r.number);
+    snprintf(top, sizeof top, "#%lu%s", (unsigned long)r.number,
+             !triggerMode ? "" : armed ? "  ARMED" : "  TRIGGER");
     snprintf(bottom, sizeof bottom, "%s  SNR %.0fdB", unitName(), r.snrDb);
     drawSpeed(r.mph, top, bottom);
   } else if (screen == Screen::Browse) {
@@ -279,19 +305,71 @@ static void render() {
 #endif
 }
 
-static void recordPitch(const radar::Pitch& p) {
+// replace = overwrite the newest record instead of adding one (same trigger pull).
+static void recordPitch(const radar::Pitch& p, bool replace = false) {
   radar::PitchRecord r;
   r.timeMs = millis();
   r.mph = p.mph;
   r.snrDb = p.snrDb;
   r.frames = (uint16_t)p.hits;
   r.durationMs = (uint16_t)p.durationMs;
-  const radar::PitchRecord& s = history.add(r);
+  const radar::PitchRecord& s = replace ? history.replaceNewest(r) : history.add(r);
   Serial.printf("PITCH #%lu %.1f %s   (%d frames, %.0f ms, best SNR %.1f dB, overruns %lu)\n",
                 (unsigned long)s.number, toDisplayUnits(s.mph), unitName(), p.hits, p.durationMs,
                 p.snrDb, (unsigned long)overruns);
   screen = Screen::Live;                        // always show a new pitch
+  toastUntil = 0;
   render();
+}
+
+// Every pitch the tracker reports comes here. In TRIGGER mode it's kept only if the
+// ball was seen during the last trigger pull (or within the grace time after it).
+static void onPitch(const radar::Pitch& p) {
+  if (!triggerMode) { recordPitch(p); return; }
+  // The tracker reports a pitch endGapMs after its last detection.
+  const uint32_t now = millis();
+  const uint32_t seenEnd = now - (uint32_t)cfg.endGapMs;
+  const uint32_t seenStart = seenEnd - (uint32_t)p.durationMs;
+  const uint32_t holdEnd = armed ? now : armEndMs;
+  const bool inHold = holdCount > 0 &&
+                      (int32_t)(seenStart - holdEnd) <= (int32_t)kTriggerSlackMs &&
+                      (int32_t)(armStartMs - seenEnd) <= (int32_t)kTriggerSlackMs;
+  if (!inHold) {
+    Serial.printf("ignored %.1f %s: trigger not held\n", toDisplayUnits(p.mph), unitName());
+    return;
+  }
+  if (holdWithPitch == holdCount && !history.empty()) {     // this pull already caught one
+    if (p.mph <= history.recent(0).mph) {
+      Serial.printf("ignored %.1f %s: slower than #%lu in the same trigger pull\n", toDisplayUnits(p.mph),
+                    unitName(), (unsigned long)history.recent(0).number);
+      return;
+    }
+    recordPitch(p, true);
+    return;
+  }
+  holdWithPitch = holdCount;
+  recordPitch(p);
+}
+
+// ---------------- Mode (AUTO / TRIGGER), kept in EEPROM ----------------
+struct StoredMode { uint32_t magic; uint32_t trigger; };
+constexpr uint32_t kModeMagic = 0x314D4752;     // "RGM1"
+constexpr int kModeAddr = 16;                   // after the calibration record
+
+static bool loadTriggerMode() {
+  StoredMode m;
+  EEPROM.get(kModeAddr, m);
+  return m.magic == kModeMagic && m.trigger == 1;
+}
+
+static void setTriggerMode(bool on) {
+  triggerMode = on;
+  armed = false;
+  const StoredMode m{kModeMagic, on ? 1u : 0u};
+  EEPROM.put(kModeAddr, m);
+  Serial.printf("Mode: %s\n", on ? "TRIGGER (hold right while the ball is in the air)" : "AUTO");
+  screen = Screen::Live;
+  toast(on ? "TRIGGER MODE" : "AUTO MODE");
 }
 
 // ---------------- Calibration storage ----------------
@@ -364,20 +442,21 @@ static void calibrationButtons(int prev, int next);   // defined after Button
 // ---------------- Buttons ----------------
 struct Button {
   int pin;
-  bool down = false, rawLast = false, longFired = false, chorded = false;
+  bool down = false, rawLast = false, longFired = false, veryLongFired = false, chorded = false;
   uint32_t changedMs = 0, pressedMs = 0, repeatMs = 0;
-  enum Event { None, Short, Long, Repeat };
+  enum Event { None, Short, Long, Repeat, VeryLong };
 
   Event poll(uint32_t now) {
     const bool raw = digitalRead(pin) == LOW;
     if (raw != rawLast) { rawLast = raw; changedMs = now; }
     if (now - changedMs >= 20 && raw != down) {          // 20 ms debounce
       down = raw;
-      if (down) { pressedMs = now; longFired = chorded = false; return None; }
+      if (down) { pressedMs = now; longFired = veryLongFired = chorded = false; return None; }
       return (longFired || chorded) ? None : Short;      // short press fires on release
     }
     if (!down || chorded) return None;
     if (!longFired && now - pressedMs >= kLongPressMs) { longFired = true; repeatMs = now; return Long; }
+    if (!veryLongFired && now - pressedMs >= kModeHoldMs) { veryLongFired = true; repeatMs = now; return VeryLong; }
     if (longFired && now - repeatMs >= kRepeatMs) { repeatMs = now; return Repeat; }
     return None;
   }
@@ -385,6 +464,8 @@ struct Button {
 static Button btnPrev{kBtnPrev}, btnNext{kBtnNext};
 
 static void calibrationButtons(int prev, int next) {
+  if (prev == Button::VeryLong) prev = Button::Repeat;   // no mode switch here: keep stepping
+  if (next == Button::VeryLong) next = Button::Repeat;
   if (screen == Screen::CalMeasure) {
     if (next == Button::Short && calibrator.runs() && !calibrator.inRun()) {
       calEntry = roundf(toDisplayUnits(calibrator.measuredMph()) * 10.0f) / 10.0f;
@@ -432,17 +513,38 @@ static void onChord() {
 
 static void handleButtons() {
   const uint32_t now = millis();
-  const Button::Event prev = btnPrev.poll(now), next = btnNext.poll(now);
+  Button::Event prev = btnPrev.poll(now), next = btnNext.poll(now);
 
   // Both held: suppress their own events and wait for the 2 s chord.
   static bool chordFired = false;
   if (btnPrev.down && btnNext.down) {
     btnPrev.chorded = btnNext.chorded = true;
+    if (armed) { armed = false; armEndMs = now; render(); }   // not a trigger pull after all
     const uint32_t since = btnPrev.pressedMs > btnNext.pressedMs ? btnPrev.pressedMs : btnNext.pressedMs;
     if (!chordFired && now - since >= kChordMs) { chordFired = true; lastButtonMs = now; onChord(); }
     return;
   }
   if (!btnPrev.down && !btnNext.down) chordFired = false;
+
+  // TRIGGER mode: on the live screen the right button is the trigger. Armed from the
+  // moment it goes down; its own tap / hold events are swallowed.
+  if (triggerMode && !inCalibration()) {
+    if (btnNext.down && btnNext.pressedMs == now && !btnPrev.down && screen == Screen::Live) {
+      nextIsTrigger = armed = true;
+      armStartMs = now;
+      ++holdCount;
+      toastUntil = 0;
+      lastButtonMs = now;
+      render();
+    }
+    if (nextIsTrigger) {
+      if (!btnNext.down) {
+        nextIsTrigger = false;
+        if (armed) { armed = false; armEndMs = now + kTriggerGraceMs; render(); }
+      }
+      next = Button::None;
+    }
+  }
 
   if (prev == Button::None && next == Button::None) {
     if (toastUntil && (int32_t)(now - toastUntil) >= 0) { toastUntil = 0; render(); }
@@ -453,9 +555,10 @@ static void handleButtons() {
     return;
   }
   lastButtonMs = now;
+  if (inCalibration()) { toastUntil = 0; calibrationButtons(prev, next); return; }
+  if (prev == Button::VeryLong) { setTriggerMode(!triggerMode); return; }
+  if (prev == Button::Repeat || next == Button::Repeat || next == Button::VeryLong) return;
   toastUntil = 0;
-  if (inCalibration()) { calibrationButtons(prev, next); return; }
-  if (prev == Button::Repeat || next == Button::Repeat) return;
   if (history.empty()) { toast("NO PITCHES"); return; }
 
   if (prev == Button::Long) {
@@ -515,6 +618,9 @@ static void handleSerial() {
     else if (!strcmp(line, "list")) printList();
     else if (!strcmp(line, "clear")) { history.clear(); screen = Screen::Live; render(); Serial.println("History cleared."); }
     else if (!strcmp(line, "cal")) Serial.printf("Calibration factor %.4f\n", (double)cfg.calibration);
+    else if (!strcmp(line, "mode")) Serial.printf("Mode: %s\n", triggerMode ? "TRIGGER" : "AUTO");
+    else if (!strcmp(line, "mode auto")) setTriggerMode(false);
+    else if (!strcmp(line, "mode trigger")) setTriggerMode(true);
 #if BATTERY
     else if (!strcmp(line, "bat")) Serial.printf("Battery %.2f V (%d%%)\n", (double)batVolts, batPct);
 #else
@@ -530,7 +636,7 @@ static void handleSerial() {
         Serial.printf("Refused: %.4f is outside %.2f-%.2f\n", (double)f,
                       (double)radar::Calibrator::kMinFactor, (double)radar::Calibrator::kMaxFactor);
       }
-    } else if (line[0]) Serial.println("Commands: list, csv, clear, cal, cal reset, cal <factor>, bat");
+    } else if (line[0]) Serial.println("Commands: list, csv, clear, cal, cal reset, cal <factor>, mode, mode auto, mode trigger, bat");
   }
 }
 
@@ -570,9 +676,10 @@ void setup() {
   // Tweak detection here rather than in the header.
   cfg.minMph = 20.0f;
   cfg.maxMph = 130.0f;
-  cfg.snrDb = 13.0f;           // lower (10-11) for more range, raise if you see ghosts
+  cfg.snrDb = 12.0f;           // 11 gave ghost readings in the field; go back to 13 if 12 does too
   cfg.cosineAngleDeg = 0.0f;   // set if you can't get in line with the ball
   cfg.calibration = loadCalibration();
+  triggerMode = loadTriggerMode();
   est.begin(cfg);
   tracker.begin(cfg);
   pinMode(kBtnPrev, INPUT_PULLUP);
@@ -584,7 +691,8 @@ void setup() {
   if (!oled.begin(SSD1306_SWITCHCAPVCC, 0x3C)) Serial.println("OLED not found");
 #endif
   showMessage("WARMUP");
-  Serial.printf("RadarGun ready. Calibration factor %.4f. Type list, csv or cal.\n", (double)cfg.calibration);
+  Serial.printf("RadarGun ready. Calibration factor %.4f. Mode %s. Type list, csv, cal or mode.\n",
+                (double)cfg.calibration, triggerMode ? "TRIGGER" : "AUTO");
 
   sampler.priority(32);                          // keep sample timing steady
   sampler.begin(sampleIsr, 1e6f / radar::kFs);   // 40 us
@@ -629,7 +737,7 @@ void loop() {
 
   if (!readyShown && est.ready()) {
     readyShown = true;
-    if (history.empty() && screen == Screen::Live) showMessage("READY");
+    if (history.empty() && screen == Screen::Live && !toastUntil) render();
   }
 
 #if PRINT_FRAMES
@@ -638,5 +746,5 @@ void loop() {
 
   if (inCalibration()) { calibrationFrame(d); return; }
   radar::Pitch p;
-  if (tracker.update(d, p)) recordPitch(p);
+  if (tracker.update(d, p)) onPitch(p);
 }

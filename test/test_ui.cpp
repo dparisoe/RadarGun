@@ -3,7 +3,7 @@
 //
 // Build:  g++ -std=gnu++17 -Itest/stub -I. test/test_ui.cpp -o test_ui && ./test_ui
 #include "Arduino.h"
-#include "../radar_gun.ino"
+#include "../radar_gun/radar_gun.ino"
 
 // host test for the UI: pitches, buttons, serial
 static int fails = 0;
@@ -128,6 +128,64 @@ int main(){
          "serial: cal 1.0123 sets and saves");
   Serial.out.clear(); Serial.in="cal reset\n"; handleSerial();
   expect(cfg.calibration == 1.0f && loadCalibration() == 1.0f, "serial: cal reset");
+
+  printf("  -- trigger mode --\n");
+  auto pitch = [](float mph){ radar::Pitch p; p.mph=mph; p.hits=20; p.durationMs=400; p.snrDb=20; return p; };
+  auto step = [](uint32_t ms){ for(uint32_t t=0;t<ms;t+=5){ g_millis+=5; handleButtons(); } };
+  history.clear(); screen = Screen::Live; g_millis += 5000; handleButtons();
+  Serial.out.clear(); Serial.in="mode\n"; handleSerial();
+  expect(!triggerMode && Serial.out.find("AUTO")!=std::string::npos, "starts in AUTO mode");
+  press(kBtnPrev, 2000);
+  expect(!triggerMode, "hold left 2 s: no mode change");
+  press(kBtnPrev, 4200);
+  printf("    after holding left 4 s: %s\n", oled.screen.c_str());
+  expect(triggerMode && oled.screen.find("TRIGGER | MODE")!=std::string::npos, "hold left 4 s: TRIGGER MODE");
+  expect(loadTriggerMode(), "mode saved in EEPROM, survives power-off");
+  g_millis += 3000; handleButtons();
+  printf("    live, no pitches: %s\n", oled.screen.c_str());
+  expect(oled.screen.find("READY | TRIGGER")!=std::string::npos, "live screen says READY TRIGGER");
+  onPitch(pitch(70));
+  expect(history.empty() && Serial.out.find("trigger not held")!=std::string::npos, "pitch without the trigger is ignored");
+
+  // Pull the trigger, ball seen 150-550 ms later, reported 250 ms after that.
+  g_pin[kBtnNext]=LOW; step(100);
+  printf("    trigger held: %s\n", oled.screen.c_str());
+  expect(armed && oled.screen.find("ARMED")!=std::string::npos, "holding right arms: ARMED");
+  step(700); onPitch(pitch(71.5f));
+  expect(history.size()==1 && history.recent(0).mph==71.5f, "pitch during the hold is recorded");
+  printf("    after the pitch: %s\n", oled.screen.c_str());
+  expect(oled.screen.find("71.5")!=std::string::npos && oled.screen.find("ARMED")!=std::string::npos, "shows the speed while still held");
+  step(300); onPitch(pitch(40));
+  expect(history.size()==1 && history.recent(0).mph==71.5f, "slower second reading in the same pull ignored");
+  step(300); onPitch(pitch(73));
+  expect(history.size()==1 && history.recent(0).mph==73.0f && history.recent(0).number==1, "faster one in the same pull replaces it");
+  g_pin[kBtnNext]=HIGH; step(50);
+  expect(!armed && oled.screen.find("NO PITCHES")==std::string::npos && oled.screen.find("TRIGGER")!=std::string::npos,
+         "let go: disarmed, no NO PITCHES message, back to TRIGGER");
+  step(2000); onPitch(pitch(35));
+  expect(history.size()==1, "throw back 2 s after letting go is ignored");
+
+  // Let go as the ball arrives: reported after release, but it was seen during the hold.
+  g_pin[kBtnNext]=LOW; step(400); g_pin[kBtnNext]=HIGH; step(100);
+  onPitch(pitch(80));
+  expect(history.size()==2 && history.recent(0).mph==80.0f, "pitch reported just after letting go still counts");
+  g_pin[kBtnNext]=LOW; step(3000); g_pin[kBtnNext]=HIGH; step(50);
+  expect(history.size()==2, "a long hold with nothing thrown records nothing");
+
+  press(kBtnPrev, 50);
+  expect(screen==Screen::Browse && history.recent(browseIdx).mph==73.0f, "left still browses in TRIGGER mode");
+  press(kBtnNext, 50);
+  expect(screen==Screen::Browse && browseIdx==0 && !armed, "right in browse steps to the newer pitch (doesn't arm)");
+  press(kBtnNext, 50);
+  expect(screen==Screen::Live && !armed, "right again: back to live, still not armed");
+  g_pin[kBtnNext]=LOW; step(100); g_pin[kBtnPrev]=LOW; step(2200);
+  g_pin[kBtnPrev]=g_pin[kBtnNext]=HIGH; step(50);
+  expect(screen==Screen::CalMeasure && !armed, "both buttons still enter calibration");
+  pressBoth(2300);
+  Serial.out.clear(); Serial.in="mode auto\n"; handleSerial();
+  expect(!triggerMode && !loadTriggerMode(), "serial: mode auto");
+  onPitch(pitch(66));
+  expect(history.size()==3, "AUTO mode records without the trigger");
 
   printf("%s\n", fails? "UI TESTS FAILED":"All UI tests passed");
   return fails;

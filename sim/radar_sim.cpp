@@ -6,7 +6,7 @@
 // Run:   radar_sim.exe          (interactive)
 //        radar_sim.exe --demo   (scripted pitches, prints the screens, exits)
 #include "Arduino.h"
-#include "../radar_gun.ino"
+#include "../radar_gun/radar_gun.ino"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -133,6 +133,7 @@ static void draw() {
   s += b;
   s += "  p throw pitch   r random pitch   +/- speed 1   [ ] speed 5\x1b[K\n";
   s += "  a/d tap PREV/NEXT   A/D hold   b hold both 2 s (calibrate / save)\x1b[K\n";
+  s += "  m hold PREV 4 s (AUTO/TRIGGER mode)   t hold trigger + throw pitch\x1b[K\n";
   s += "  c car drive-by   </> car speed   n fan   g/G signal   : serial cmd   q quit\x1b[K\n\x1b[K\n";
   s += "  Serial:\x1b[K\n";
   for (size_t i = 0; i < 10; ++i) s += "  " + (i < logLines.size() ? logLines[i] : std::string()) + "\x1b[K\n";
@@ -194,6 +195,8 @@ int main(int argc, char** argv) {
         case 'A': hold(true, false, 900); break;
         case 'D': hold(false, true, 900); break;
         case 'b': case 'B': hold(true, true, 2300); break;
+        case 't': case 'T': hold(false, true, 1500); sim::throwPitch(setMph); break;   // trigger + pitch
+        case 'm': case 'M': hold(true, false, 4200); break;                         // switch mode
         case 'c': case 'C': sim::driveBy(carMph); break;
         case 'n': case 'N': sim::fan = !sim::fan; break;
         case 'g': sim::amp = std::max(1.0, sim::amp - 2); break;

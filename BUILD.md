@@ -233,9 +233,12 @@ For the truest top speed, stand **behind the pitcher**, aimed at the catcher, in
 | Tap ▶ | Step forward; past the newest returns to live |
 | Hold ◀ | Session summary: top, average, count, last 5 |
 | Hold ▶ | Back to live |
+| Hold ◀, 4 s | Switch between AUTO and TRIGGER mode |
 | Hold both, 2 s | Calibration |
 
 A new pitch always jumps back to live. The gun keeps the last 50 pitches **until it loses power**.
+
+**Trigger mode.** In AUTO mode (the default) the gun records every throw, including throws back to the pitcher. In TRIGGER mode it records only when you ask: on the live screen, **hold ▶ while the ball is in the air** and let go once it's caught. The screen shows `ARMED` while you hold. Anything thrown while ▶ isn't held is ignored, and one hold keeps one pitch (the faster, if it sees two). The mode is remembered after power-off.
 
 **Downloading.** Before unplugging, open `tools/download.html` in desktop Chrome or Edge, plug the gun into the computer and click **Connect**. It lists the pitches with clock times and saves them as a CSV. From any serial terminal, `list`, `csv` and `clear` do the same jobs.
 

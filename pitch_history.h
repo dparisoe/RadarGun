@@ -28,6 +28,15 @@ class PitchHistory {
     return recent(0);
   }
 
+  // Overwrites the newest pitch, keeping its number (trigger mode: a faster pitch
+  // in the same trigger pull replaces the slower one).
+  const PitchRecord& replaceNewest(PitchRecord r) {
+    if (count_ == 0) return add(r);
+    r.number = recent(0).number;
+    buf_[(head_ - 1 + N) % N] = r;
+    return recent(0);
+  }
+
   int size() const { return count_; }
   bool empty() const { return count_ == 0; }
   uint32_t total() const { return total_; }   // includes pitches that rolled off

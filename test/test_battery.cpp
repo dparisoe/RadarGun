@@ -4,7 +4,7 @@
 // Build:  g++ -std=gnu++17 -Itest/stub -I. test/test_battery.cpp -o test_battery && ./test_battery
 #define BATTERY 1
 #include "Arduino.h"
-#include "../radar_gun.ino"
+#include "../radar_gun/radar_gun.ino"
 
 static int fails = 0;
 static void expect(bool ok, const char* what) {

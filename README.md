@@ -132,7 +132,7 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 1. An IntervalTimer samples A0 at 25 kHz into a ring buffer.
 2. Every 10.24 ms, the code takes the last 1024 samples, removes DC, applies a Hann window, and runs the FFT.
 3. Each bin is compared with its own learned noise floor, so steady hums don't count. Bins near a detected target are frozen out of the noise update.
-4. The strongest bin over threshold (13 dB) is refined with Gaussian interpolation and converted to mph.
+4. The strongest bin over threshold (12 dB) is refined with Gaussian interpolation and converted to mph.
 5. Consecutive agreeing detections form an event. The event reports the peak of a running median-of-3, which rejects single-frame glitches.
 6. A tone that stays in the same bin longer than 2.5 s (fan, fluorescent ballast, motor) is absorbed into the noise floor and never reported.
 
@@ -158,9 +158,10 @@ radar_sim.exe --demo     (throws three scripted pitches, prints the screens and 
 | `a` `d` | Tap PREV / NEXT |
 | `A` `D` | Hold PREV (session summary) / NEXT (back to live) |
 | `b` | Hold both for 2 s (enter calibration, save, cancel) |
+| `m`, `t` | Hold PREV 4 s (AUTO / TRIGGER mode); hold the trigger and throw a pitch |
 | `c`, `<` `>` | Car drive-by for calibration, car speed ±1 mph |
 | `n`, `g` `G` | Fan hum on/off, signal strength down/up |
-| `:` | Type a serial command (`list`, `csv`, `cal 1.01`, `clear`) |
+| `:` | Type a serial command (`list`, `csv`, `cal 1.01`, `clear`, `mode trigger`) |
 | `q` | Quit |
 
 ---
@@ -183,9 +184,21 @@ To keep a different number, change `kHistorySize` in `radar_gun.ino`; each pitch
 | Tap **▶ (right)** | Step forward. Tapping past the newest pitch returns to live |
 | Hold **◀** | Session summary: top speed, average, pitch count, average of the last 5 |
 | Hold **▶** | Back to live |
+| Hold **◀** for 4 s | Switch between AUTO and TRIGGER mode (see below) |
 | Hold **both** for 2 s | Calibration (see below) |
 
 A new pitch always jumps back to live so you never miss a reading. After 30 s without a button press, the screen also returns to live.
+
+**AUTO and TRIGGER modes**
+
+In **AUTO** mode (the default) every pitch is recorded, including throws back to the pitcher and warm-up tosses. In **TRIGGER** mode only the pitches you choose are kept:
+
+- On the live screen, **hold ▶ while the ball is in the air**. The screen shows `ARMED` until it sees the pitch, then the speed.
+- Let go once it's caught. A pitch still counts if you let go just as it arrives (up to 0.5 s after).
+- Anything thrown while ▶ isn't held is ignored, so throws back to the pitcher don't fill the history.
+- One hold keeps one pitch. If it sees two in one hold, it keeps the faster.
+
+The top line of the live screen shows `TRIGGER` or `ARMED` in this mode. ◀ and both-buttons work as before, and in browse ▶ still steps forward. The mode is saved and survives power-off. From a serial terminal, `mode` shows it and `mode auto` / `mode trigger` set it. Trigger mode doesn't change range; it only chooses which pitches are kept.
 
 **Downloading**
 
@@ -247,7 +260,7 @@ A bare CDM324's patch antenna is broad, and a baseball reflects very little, so 
 
 Ways to extend range, in order of payoff:
 - **A horn antenna** on the module. A small 3D-printed horn lined with copper tape, or a commercial 20 dBi K-band horn, gives the biggest range gain.
-- **Lowering `cfg.snrDb` to 10–11**, which is worth about 20% more range (range goes with the fourth root of SNR). Watch for ghost readings.
+- **The detection threshold, `cfg.snrDb`.** It is set to 12 dB, about 10% more range than 13 dB (range goes with the fourth root of SNR). 11 dB gave ghost readings with nothing moving on our gun; if 12 does too, go back to 13.
 - **A quieter front end.** Use an OPA2365 or AD8656 in stage 1, and keep the IF lead under 2 cm or shielded.
 - **A longer FFT** (`kN = 2048`) for more processing gain. The trade-off is coarser time resolution.
 
