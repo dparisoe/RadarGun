@@ -9,6 +9,7 @@ Any change that affects how the gun is built (parts, wiring, pins, case files, f
    https://docs.google.com/document/d/(removed)/edit
    (document ID `(removed)`). Edit it in place with the Google Docs connector; never recreate it, so the link stays the same.
 3. `shopping.md` and `README.md` too, where the change touches parts or the circuit.
+4. `PRINTING.md` too, where the change touches the case files or print settings (it repeats BUILD.md step 1 for whoever prints the case).
 
 The Google Doc follows BUILD.md section for section; keep their wording matched.
 

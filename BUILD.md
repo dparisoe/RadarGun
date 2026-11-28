@@ -52,6 +52,8 @@ No printer? Most public libraries print for 5–25¢ a gram, and online services
 
 Before printing, measure your parts against the sizes in [`enclosure/README.md`](enclosure/README.md) (perfboard, CDM324 thickness, OLED board, button depth). If anything differs, change the value in `enclosure.py` and run it to regenerate the STLs.
 
+**Someone else printing it?** [`PRINTING.md`](PRINTING.md) has these printing instructions on their own, written to hand to whoever prints the case.
+
 ## Step 2: Install the software
 
 Set up the Arduino IDE with Teensy support and upload a test sketch, so you know the Teensy and cable work before soldering anything to them.
