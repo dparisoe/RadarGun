@@ -30,7 +30,7 @@
 // ---------------- Options ----------------
 #define USE_OLED      1   // 128x64 SSD1306 I2C display (SDA 18, SCL 19, addr 0x3C)
 #define SHOW_KMH      0   // 1 = display km/h instead of mph
-#define PRINT_FRAMES  0   // 1 = print every frame detection (for tuning gain/threshold)
+#define PRINT_FRAMES  1   // 1 = print every frame detection (for tuning gain/threshold)
 #define PRINT_LEVELS  0   // 1 = print ADC min/max/mean once a second (check bias & clipping)
 
 #ifndef BATTERY
@@ -305,6 +305,93 @@ static void render() {
 #endif
 }
 
+// ---------------- Field log, kept in EEPROM ----------------
+// A record of every event that survives power-off, so a session at the field can be
+// read later over USB with "log". Kinds: P = pitch recorded, I = pitch ignored
+// (TRIGGER mode), N = near miss (nearHits..minHits-1 frames, too short to be a pitch).
+// Single-frame noise is not logged. The oldest entries are overwritten when it's full.
+//
+// A flash write stops the Teensy, sampling included, for a moment. So entries wait in
+// RAM until nothing is being tracked and the trigger isn't held, and after each write
+// the frame position jumps past the gap (see loop()).
+struct LogHead { uint32_t magic; uint16_t head; uint16_t count; uint16_t boot; uint16_t spare; };
+struct LogRec {
+  uint16_t secs;     // since power-on
+  uint16_t mph10;    // speed x 10
+  uint16_t durMs;
+  uint8_t  boot;     // power-on number, so sessions can be told apart
+  char     kind;     // 'P', 'I' or 'N'
+  uint8_t  snrDb;
+  uint8_t  frames;
+};
+constexpr uint32_t kLogMagic = 0x314C4752;     // "RGL1"
+constexpr int kLogHeadAddr = 32;               // after the mode record
+constexpr int kLogRecAddr = 48;
+constexpr int kEepromSize = 1080;              // Teensy 4.0 emulated EEPROM
+constexpr int kLogCap = (kEepromSize - kLogRecAddr) / (int)sizeof(LogRec);   // 103 entries
+constexpr int kLogPending = 16;
+static_assert(kLogCap >= 50, "field log too small");
+
+static LogHead logHead;
+static LogRec logPend[kLogPending];
+static int logPendCount = 0;
+
+static void loadLog() {
+  EEPROM.get(kLogHeadAddr, logHead);
+  if (logHead.magic != kLogMagic || logHead.head >= kLogCap || logHead.count > kLogCap)
+    logHead = LogHead{kLogMagic, 0, 0, 0, 0};
+  ++logHead.boot;
+  EEPROM.put(kLogHeadAddr, logHead);           // before sampling starts, so no gap to skip
+}
+
+static void logEvent(char kind, const radar::Pitch& p) {
+  if (logPendCount == kLogPending) return;     // writes held off for a long time: drop
+  LogRec& r = logPend[logPendCount++];
+  r.secs = (uint16_t)min(millis() / 1000, (uint32_t)65535);
+  r.mph10 = (uint16_t)lroundf(p.mph * 10.0f);
+  r.durMs = (uint16_t)min(p.durationMs, 65535.0f);
+  r.boot = (uint8_t)logHead.boot;
+  r.kind = kind;
+  r.snrDb = (uint8_t)min(lroundf(p.snrDb), 255L);
+  r.frames = (uint8_t)min(p.hits, 255);
+}
+
+// Writes one waiting entry. Returns true if it wrote (the caller skips the gap).
+static bool flushLogOne() {
+  if (logPendCount == 0) return false;
+  EEPROM.put(kLogRecAddr + logHead.head * (int)sizeof(LogRec), logPend[0]);
+  logHead.head = (uint16_t)((logHead.head + 1) % kLogCap);
+  if (logHead.count < kLogCap) ++logHead.count;
+  EEPROM.put(kLogHeadAddr, logHead);
+  --logPendCount;
+  for (int i = 0; i < logPendCount; ++i) logPend[i] = logPend[i + 1];
+  return true;
+}
+
+static void printLog() {
+  Serial.printf("Field log: %u entries, oldest first. This is power-on #%u.\n",
+                (unsigned)logHead.count, (unsigned)logHead.boot);
+  Serial.printf("P = pitch, I = ignored (trigger not held, or slower in the same hold), N = near miss\n");
+  Serial.printf("boot  time     kind  %-5s  SNR  frames    ms\n", unitName());
+  for (int i = 0; i < logHead.count; ++i) {
+    const int idx = (logHead.head - logHead.count + i + kLogCap) % kLogCap;
+    LogRec r;
+    EEPROM.get(kLogRecAddr + idx * (int)sizeof(LogRec), r);
+    Serial.printf("%4u  %2u:%02u:%02u  %c   %6.1f  %3u  %6u  %4u\n", (unsigned)r.boot,
+                  r.secs / 3600u, r.secs / 60u % 60u, r.secs % 60u, r.kind,
+                  toDisplayUnits(r.mph10 / 10.0f), (unsigned)r.snrDb, (unsigned)r.frames, (unsigned)r.durMs);
+  }
+  for (int i = 0; i < logPendCount; ++i)
+    Serial.printf("(not yet saved) %c %.1f\n", logPend[i].kind, toDisplayUnits(logPend[i].mph10 / 10.0f));
+}
+
+static void clearLog() {
+  logHead.head = 0;
+  logHead.count = 0;
+  logPendCount = 0;
+  EEPROM.put(kLogHeadAddr, logHead);
+}
+
 // replace = overwrite the newest record instead of adding one (same trigger pull).
 static void recordPitch(const radar::Pitch& p, bool replace = false) {
   radar::PitchRecord r;
@@ -314,6 +401,7 @@ static void recordPitch(const radar::Pitch& p, bool replace = false) {
   r.frames = (uint16_t)p.hits;
   r.durationMs = (uint16_t)p.durationMs;
   const radar::PitchRecord& s = replace ? history.replaceNewest(r) : history.add(r);
+  logEvent('P', p);
   Serial.printf("PITCH #%lu %.1f %s   (%d frames, %.0f ms, best SNR %.1f dB, overruns %lu)\n",
                 (unsigned long)s.number, toDisplayUnits(s.mph), unitName(), p.hits, p.durationMs,
                 p.snrDb, (unsigned long)overruns);
@@ -336,12 +424,14 @@ static void onPitch(const radar::Pitch& p) {
                       (int32_t)(armStartMs - seenEnd) <= (int32_t)kTriggerSlackMs;
   if (!inHold) {
     Serial.printf("ignored %.1f %s: trigger not held\n", toDisplayUnits(p.mph), unitName());
+    logEvent('I', p);
     return;
   }
   if (holdWithPitch == holdCount && !history.empty()) {     // this pull already caught one
     if (p.mph <= history.recent(0).mph) {
       Serial.printf("ignored %.1f %s: slower than #%lu in the same trigger pull\n", toDisplayUnits(p.mph),
                     unitName(), (unsigned long)history.recent(0).number);
+      logEvent('I', p);
       return;
     }
     recordPitch(p, true);
@@ -616,6 +706,8 @@ static void handleSerial() {
     len = 0;
     if (!strcmp(line, "csv")) printCsv();
     else if (!strcmp(line, "list")) printList();
+    else if (!strcmp(line, "log")) printLog();
+    else if (!strcmp(line, "log clear")) { clearLog(); Serial.println("Field log cleared."); }
     else if (!strcmp(line, "clear")) { history.clear(); screen = Screen::Live; render(); Serial.println("History cleared."); }
     else if (!strcmp(line, "cal")) Serial.printf("Calibration factor %.4f\n", (double)cfg.calibration);
     else if (!strcmp(line, "mode")) Serial.printf("Mode: %s\n", triggerMode ? "TRIGGER" : "AUTO");
@@ -636,7 +728,7 @@ static void handleSerial() {
         Serial.printf("Refused: %.4f is outside %.2f-%.2f\n", (double)f,
                       (double)radar::Calibrator::kMinFactor, (double)radar::Calibrator::kMaxFactor);
       }
-    } else if (line[0]) Serial.println("Commands: list, csv, clear, cal, cal reset, cal <factor>, mode, mode auto, mode trigger, bat");
+    } else if (line[0]) Serial.println("Commands: list, csv, clear, log, log clear, cal, cal reset, cal <factor>, mode, mode auto, mode trigger, bat");
   }
 }
 
@@ -676,10 +768,12 @@ void setup() {
   // Tweak detection here rather than in the header.
   cfg.minMph = 20.0f;
   cfg.maxMph = 130.0f;
-  cfg.snrDb = 12.0f;           // 11 gave ghost readings in the field; go back to 13 if 12 does too
+  cfg.snrDb = 11.0f;           // 11 for range; minHits 5 (doppler_dsp.h) keeps out the blips that
+                               // made ghosts here. Raise to 13 if you still see them.
   cfg.cosineAngleDeg = 0.0f;   // set if you can't get in line with the ball
   cfg.calibration = loadCalibration();
   triggerMode = loadTriggerMode();
+  loadLog();
   est.begin(cfg);
   tracker.begin(cfg);
   pinMode(kBtnPrev, INPUT_PULLUP);
@@ -691,7 +785,7 @@ void setup() {
   if (!oled.begin(SSD1306_SWITCHCAPVCC, 0x3C)) Serial.println("OLED not found");
 #endif
   showMessage("WARMUP");
-  Serial.printf("RadarGun ready. Calibration factor %.4f. Mode %s. Type list, csv, cal or mode.\n",
+  Serial.printf("RadarGun ready. Calibration factor %.4f. Mode %s. Type list, csv, log, cal or mode.\n",
                 (double)cfg.calibration, triggerMode ? "TRIGGER" : "AUTO");
 
   sampler.priority(32);                          // keep sample timing steady
@@ -704,6 +798,17 @@ void loop() {
 #if BATTERY
   batteryUpdate();
 #endif
+
+  // Save a waiting field-log entry while nothing is being tracked. The flash write
+  // can stop sampling for a moment, so the next frame starts after it.
+  if (logPendCount > 0 && !tracker.active() && !armed && !inCalibration()) {
+    flushLogOne();
+    noInterrupts();
+    const uint32_t w = writeCount;
+    interrupts();
+    nextEnd = w + radar::kN;
+    return;
+  }
 
   noInterrupts();
   const uint32_t wc = writeCount;
@@ -747,4 +852,9 @@ void loop() {
   if (inCalibration()) { calibrationFrame(d); return; }
   radar::Pitch p;
   if (tracker.update(d, p)) onPitch(p);
+  if (tracker.takeNearMiss(p)) {
+    Serial.printf("near miss %.1f %s (%d frames, best SNR %.1f dB)\n", toDisplayUnits(p.mph), unitName(),
+                  p.hits, p.snrDb);
+    logEvent('N', p);
+  }
 }

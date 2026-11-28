@@ -242,6 +242,8 @@ A new pitch always jumps back to live. The gun keeps the last 50 pitches **until
 
 **Downloading.** Before unplugging, open `tools/download.html` in desktop Chrome or Edge, plug the gun into the computer and click **Connect**. It lists the pitches with clock times and saves them as a CSV. From any serial terminal, `list`, `csv` and `clear` do the same jobs.
 
+**Field log.** The pitch list is lost at power-off, but the gun also saves a short entry for every pitch and near miss to its memory, which keeps it. After a session on a power bank, plug into a computer, open **Serial Monitor** and type `log`; `log clear` empties it. The README's "Field log" section explains the columns.
+
 ## Troubleshooting
 
 Work down the signal chain: power, resting level, tone test, then the radar. Each check in steps 4 to 7 narrows down where a fault is.
@@ -252,7 +254,7 @@ Work down the signal chain: power, resting level, tone test, then the radar. Eac
 | Screen stays blank, but Serial works | SDA and SCL swapped; address isn't 0x3C; SH1106 screen | Swap pins 18 and 19; try `0x3D` in `oled.begin`; buy an SSD1306 module |
 | Resting mean far from 2048 | VREF divider or op-amp wiring | Re-measure step 5's table; check pin 8 power and the C2 and C3 grounds |
 | Tone test reads nothing | Gain too low, or the input path is broken | Raise the phone volume a little; check C1 and stage 1 |
-| Readings appear when nothing is moving | Gain too high, or noise from the supply | Turn RV1 down; check FB1 and FB2 and the single ground point. As a last resort, raise `cfg.snrDb` to 15 |
+| Readings appear when nothing is moving | Gain too high, or noise from the supply | Turn RV1 down; check FB1 and FB2 and the single ground point. If that doesn't stop them, raise `cfg.snrDb` (near the end of `setup()` in `radar_gun.ino`) from 11 to 13, or 15 as a last resort |
 | Nothing registers from the radar, but the tone test works | Radar unpowered, or the IF wire is on the wrong pin | Measure 5 V at the CDM324; check its pin labels |
 | Only reads up close | That's the bare module's range | Turn up the gain, stand behind the pitcher, or fit the horn |
 | Reads a few mph low | Angle, or the ball was only seen late in flight | Get in line with the throw; stand behind the pitcher |

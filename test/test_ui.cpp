@@ -187,6 +187,42 @@ int main(){
   onPitch(pitch(66));
   expect(history.size()==3, "AUTO mode records without the trigger");
 
+  printf("  -- field log --\n");
+  auto entry = [](int i){ LogRec r; EEPROM.get(kLogRecAddr + ((logHead.head - logHead.count + i + kLogCap) % kLogCap) * (int)sizeof(LogRec), r); return r; };
+  expect(logHead.magic==kLogMagic && logHead.boot==1, "power-on counted (first boot is #1)");
+  Serial.out.clear(); Serial.in="log clear\n"; handleSerial();
+  expect(logHead.count==0 && logPendCount==0 && Serial.out.find("cleared")!=std::string::npos, "log clear empties it, waiting entries too");
+  { radar::Pitch p = pitch(82.4f); p.hits=37; p.durationMs=380; p.snrDb=23.6f; g_millis = 754000; recordPitch(p); }
+  expect(logPendCount==1 && logHead.count==0, "a pitch waits in RAM, not written straight away");
+  armed = true; loop();
+  expect(logPendCount==1, "not written while the trigger is held");
+  armed = false; loop();
+  expect(logPendCount==0 && logHead.count==1, "written on the next idle loop");
+  expect(nextEnd == writeCount + radar::kN, "after a write the next frame starts past the pause");
+  { const LogRec r = entry(0);
+    expect(r.kind=='P' && r.mph10==824 && r.snrDb==24 && r.frames==37 && r.durMs==380 && r.secs==754 && r.boot==1,
+           "entry holds kind, speed, SNR, frames, duration, time and power-on number"); }
+  setTriggerMode(true); onPitch(pitch(70)); setTriggerMode(false); loop();
+  expect(logHead.count==2 && entry(1).kind=='I', "a pitch ignored in TRIGGER mode is logged as I");
+  { radar::Pitch p = pitch(45.3f); p.hits=3; logEvent('N', p); loop(); }
+  Serial.out.clear(); Serial.in="log\n"; handleSerial();
+  printf("%s", Serial.out.c_str());
+  expect(Serial.out.find("3 entries")!=std::string::npos && Serial.out.find("0:12:34  P     82.4   24      37   380")!=std::string::npos
+         && Serial.out.find("  N     45.3")!=std::string::npos, "log prints every entry, oldest first");
+  // Power off and on: RAM is lost, EEPROM isn't.
+  logHead = LogHead{}; logPendCount = 0; loadLog();
+  expect(logHead.count==3 && logHead.boot==2 && entry(0).mph10==824, "log survives power-off; power-on #2");
+  for (int i = 0; i < 110; ++i) { logEvent('P', pitch(20.0f + i)); loop(); }
+  expect(logHead.count==kLogCap && entry(kLogCap-1).mph10==(20+109)*10 && entry(0).mph10==(20+110-kLogCap)*10,
+         "when full, the oldest entries are overwritten");
+  for (int i = 0; i < 20; ++i) logEvent('P', pitch(50));
+  expect(logPendCount==kLogPending, "waiting entries are capped, never overrun");
+  logPendCount = 0;
+  { radar::Detection d; d.valid=true; d.snrDb=14; radar::Pitch p, nm; radar::PitchTracker t; t.begin(cfg);
+    bool got=false;
+    for (int k=0;k<40;++k){ d.valid = k<3; d.mph=45.0f+0.1f*k; t.update(d,p); got = got || t.takeNearMiss(nm); }
+    expect(got && nm.hits==3 && fabsf(nm.mph-45.1f)<0.15f, "tracker reports a 3-frame event as a near miss"); }
+
   printf("%s\n", fails? "UI TESTS FAILED":"All UI tests passed");
   return fails;
 }

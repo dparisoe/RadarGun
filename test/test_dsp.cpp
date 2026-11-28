@@ -28,6 +28,7 @@ struct Scenario {
   float noise = 8;                    // noise sigma, ADC counts
   float fanAmp = 0;                   // steady interfering tone at 3 kHz
   float fanStartS = 0;
+  float blipMs = 0, blipAmp = 0;       // short 45 mph tone 1 s in (a stray echo or electrical blip)
   float quietBeforeS = 1.0f, quietAfterS = 1.0f;
   bool pitch = true;
   unsigned seed = 1;
@@ -44,7 +45,7 @@ static std::vector<Pitch> run(const Scenario& s, const Config& cfg = Config()) {
   const double flight = flightTime(s.startMph);
   const int total = (int)((s.quietBeforeS + (s.pitch ? flight : 0) + s.quietAfterS) * kFs);
   std::vector<float> buf(total);
-  double ph = 0, fanPh = 0;
+  double ph = 0, fanPh = 0, blipPh = 0;
   for (int i = 0; i < total; ++i) {
     const double t = i / kFs;
     double x = 0;
@@ -57,6 +58,10 @@ static std::vector<Pitch> run(const Scenario& s, const Config& cfg = Config()) {
     if (s.fanAmp > 0 && t >= s.fanStartS) {
       fanPh += 2 * M_PI * 3000.0 / kFs;
       x += s.fanAmp * sin(fanPh);
+    }
+    if (s.blipMs > 0 && t >= 1.0 && t < 1.0 + s.blipMs / 1000.0) {
+      blipPh += 2 * M_PI * 45.0 * kHzPerMph / kFs;
+      x += s.blipAmp * sin(blipPh);
     }
     float v = 2048.0f + (float)x + s.noise * gauss(rng);
     v = roundf(v);
@@ -139,6 +144,38 @@ int main() {
     auto r = run(s);
     printf("  60 s, strong fan switching on at 5 s: %zu false pitches\n", r.size());
     check(r.empty(), "fan switching on is not reported as a pitch");
+  }
+  {
+    Config cfg;
+    cfg.snrDb = 10;   // below any sensible setting, to stress the frame-count rule
+    size_t n = 0;
+    for (unsigned seed = 1; seed <= 5; ++seed) {
+      Scenario s;
+      s.pitch = false;
+      s.quietBeforeS = 120;
+      s.quietAfterS = 0;
+      s.seed = 100 + seed;
+      n += run(s, cfg).size();
+    }
+    printf("  600 s noise only at snrDb 10: %zu false pitches\n", n);
+    check(n == 0, "no false pitches on noise even at snrDb 10");
+  }
+  {
+    Config cfg;
+    cfg.snrDb = 11;
+    int n = 0;
+    for (unsigned seed = 1; seed <= 20; ++seed) {
+      Scenario s;
+      s.pitch = false;
+      s.quietBeforeS = 2;
+      s.quietAfterS = 0;
+      s.blipMs = 20;
+      s.blipAmp = 10;
+      s.seed = seed;
+      n += (int)run(s, cfg).size();
+    }
+    printf("  strong 20 ms blip at snrDb 11, 20 trials: %d false pitches\n", n);
+    check(n == 0, "short blips are not reported as pitches");
   }
   {
     Scenario s;

@@ -37,7 +37,11 @@ struct Config {
   int   warmupFrames = 30;        // frames (~0.3 s) used to learn the initial noise floor
   float noiseAlpha = 0.05f;       // noise-floor learning rate (bins away from a target)
   int   guardBins = 4;            // bins either side of a target kept out of the noise floor
-  int   minHits = 3;              // frame detections needed to call it a pitch
+  int   minHits = 5;              // frame detections needed to call it a pitch. 5 (~50 ms)
+                                  // rejects short blips that 3 let through at low snrDb;
+                                  // any pitch the gun can see lasts far longer.
+  int   nearHits = 3;             // shorter events with at least this many are near misses
+                                  // (PitchTracker::takeNearMiss), for the field log
   float maxJumpMph = 6.0f;        // consecutive detections must agree within this
   float endGapMs = 250.0f;        // quiet time that closes a pitch
   float maxEventMs = 2500.0f;     // longer than this is not a pitch (car, fan, swing).
@@ -198,8 +202,17 @@ class SpeedEstimator {
 // ---------------------------------------------------------------------------
 class PitchTracker {
  public:
-  void begin(const Config& cfg) { cfg_ = cfg; active_ = false; now_ = 0.0f; }
+  void begin(const Config& cfg) { cfg_ = cfg; active_ = false; now_ = 0.0f; nearReady_ = false; }
   bool active() const { return active_; }
+
+  // An event that ended with nearHits..minHits-1 detections: too short to be a pitch,
+  // but worth logging. Returns true once per such event.
+  bool takeNearMiss(Pitch& out) {
+    if (!nearReady_) return false;
+    nearReady_ = false;
+    out = near_;
+    return true;
+  }
 
   // Call once per frame. Returns true (and fills `out`) when a pitch just ended.
   bool update(const Detection& d, Pitch& out) {
@@ -223,6 +236,13 @@ class PitchTracker {
         out.durationMs = dur;
         out.snrDb = bestSnr_;
         return true;
+      }
+      if (hits_ >= cfg_.nearHits && hits_ < cfg_.minHits) {
+        near_.mph = peak_;
+        near_.hits = hits_;
+        near_.durationMs = dur;
+        near_.snrDb = bestSnr_;
+        nearReady_ = true;
       }
     }
     return false;
@@ -256,6 +276,8 @@ class PitchTracker {
   float now_ = 0, start_ = 0, lastHit_ = 0, last_ = 0, peak_ = 0, bestSnr_ = 0;
   float hist_[3] = {0, 0, 0};
   int hits_ = 0;
+  Pitch near_;
+  bool nearReady_ = false;
 };
 
 }  // namespace radar

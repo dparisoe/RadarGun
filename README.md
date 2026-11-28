@@ -132,13 +132,13 @@ Tie the CDM324 GND, analog GND and Teensy GND together at **one point** near the
 1. An IntervalTimer samples A0 at 25 kHz into a ring buffer.
 2. Every 10.24 ms, the code takes the last 1024 samples, removes DC, applies a Hann window, and runs the FFT.
 3. Each bin is compared with its own learned noise floor, so steady hums don't count. Bins near a detected target are frozen out of the noise update.
-4. The strongest bin over threshold (12 dB) is refined with Gaussian interpolation and converted to mph.
-5. Consecutive agreeing detections form an event. The event reports the peak of a running median-of-3, which rejects single-frame glitches.
+4. The strongest bin over threshold (11 dB) is refined with Gaussian interpolation and converted to mph.
+5. Consecutive agreeing detections form an event, and it takes at least 5 of them (about 50 ms) to count as a pitch. A pitch in view lasts hundreds of milliseconds, while stray echoes and electrical blips last a few frames. The event reports the peak of a running median-of-3, which rejects single-frame glitches.
 6. A tone that stays in the same bin longer than 2.5 s (fan, fluorescent ballast, motor) is absorbed into the noise floor and never reported.
 
 **Simulated results (from `test/test_dsp.cpp`)**
 - Accuracy is within 0.25 mph from 22 to 120 mph, with a realistic drag slowdown modeled. Readings run about 0.2 mph low because the first frames are smeared over 41 ms.
-- There were zero false pitches in 120 s of noise, and none when a strong fan switched on.
+- There were zero false pitches in 120 s of noise, and none when a strong fan switched on. Even at a 10 dB threshold, 600 s of noise gave none, and a strong 20 ms blip is never reported (with the old 3-frame rule it was, every time).
 - Detection is reliable down to about −9 dB per-sample SNR. Below that, it catches the ball late in flight and reads low, then drops out.
 
 ### Simulator
@@ -161,7 +161,7 @@ radar_sim.exe --demo     (throws three scripted pitches, prints the screens and 
 | `m`, `t` | Hold PREV 4 s (AUTO / TRIGGER mode); hold the trigger and throw a pitch |
 | `c`, `<` `>` | Car drive-by for calibration, car speed ±1 mph |
 | `n`, `g` `G` | Fan hum on/off, signal strength down/up |
-| `:` | Type a serial command (`list`, `csv`, `cal 1.01`, `clear`, `mode trigger`) |
+| `:` | Type a serial command (`list`, `csv`, `log`, `cal 1.01`, `clear`, `mode trigger`) |
 | `q` | Quit |
 
 ---
@@ -207,6 +207,24 @@ The top line of the live screen shows `TRIGGER` or `ARMED` in this mode. ◀ and
   - `list` shows a readable table, newest first, with top, average and last-5.
   - `csv` prints the history as CSV, oldest first.
   - `clear` deletes the history.
+
+**Field log**
+
+The gun also writes a short entry for every event to the Teensy's EEPROM, which survives power-off. Use it after a session on a power bank: plug into a computer afterwards and type `log` in a serial terminal. `log clear` empties it.
+
+```
+boot  time     kind  mph    SNR  frames    ms
+   5   0:12:05  P     78.4   24      38   390
+   5   0:12:41  N     45.3   14       3    31
+```
+
+- **boot** is the power-on number, so sessions can be told apart. **time** counts from that power-on.
+- **kind:** `P` a pitch it recorded; `I` a pitch it ignored in TRIGGER mode (trigger not held, or slower in the same hold); `N` a near miss, an event of 3–4 frames that was too short to count as a pitch. Single noise frames aren't logged.
+- It holds the last 103 entries; when full, the oldest are overwritten.
+
+For tuning: a `P` when nothing was thrown is a ghost. `N` entries when you did throw mean the 5-frame rule is turning down faint pitches. SNR shows the headroom on real pitches. A 90 mph pitch seen for its whole flight is about 45 frames, so far fewer means it was only picked up late.
+
+Writing to flash stops the Teensy for a moment, sampling included. So entries wait in RAM until nothing is being tracked and the trigger isn't held, and the frames that overlap a write are skipped.
 
 ## Bring-up
 
@@ -260,7 +278,7 @@ A bare CDM324's patch antenna is broad, and a baseball reflects very little, so 
 
 Ways to extend range, in order of payoff:
 - **A horn antenna** on the module. A small 3D-printed horn lined with copper tape, or a commercial 20 dBi K-band horn, gives the biggest range gain.
-- **The detection threshold, `cfg.snrDb`.** It is set to 12 dB, about 10% more range than 13 dB (range goes with the fourth root of SNR). 11 dB gave ghost readings with nothing moving on our gun; if 12 does too, go back to 13.
+- **The detection threshold, `cfg.snrDb`.** It is set to 11 dB, about 20% more range than 13 dB (range goes with the fourth root of SNR). With the old 3-frame rule, 11 dB gave ghost readings on our gun from short blips; the 5-frame rule rejects those. If you still see ghosts, raise it to 12 or 13.
 - **A quieter front end.** Use an OPA2365 or AD8656 in stage 1, and keep the IF lead under 2 cm or shielded.
 - **A longer FFT** (`kN = 2048`) for more processing gain. The trade-off is coarser time resolution.
 
