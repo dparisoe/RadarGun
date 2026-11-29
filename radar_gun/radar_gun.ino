@@ -30,7 +30,7 @@
 // ---------------- Options ----------------
 #define USE_OLED      1   // 128x64 SSD1306 I2C display (SDA 18, SCL 19, addr 0x3C)
 #define SHOW_KMH      0   // 1 = display km/h instead of mph
-#define PRINT_FRAMES  1   // 1 = print every frame detection (for tuning gain/threshold)
+#define PRINT_FRAMES  0   // 1 = print every frame detection (for tuning gain/threshold)
 #define PRINT_LEVELS  0   // 1 = print ADC min/max/mean once a second (check bias & clipping)
 
 #ifndef BATTERY
@@ -55,6 +55,7 @@ constexpr uint32_t kRepeatMs = 200;        // auto-repeat while held (speed entr
 constexpr uint32_t kChordMs = 2000;        // both buttons
 constexpr uint32_t kToastMs = 2500;        // how long one-off messages stay up
 constexpr uint32_t kBrowseTimeoutMs = 30000;   // drop back to live after this long idle
+constexpr float kCalMinSnrDb = 13.0f;          // calibration threshold, whatever cfg.snrDb is
 
 #if USE_OLED
 #include <Wire.h>
@@ -485,12 +486,18 @@ static void saveCalibration(float f) {
 }
 
 // ---------------- Calibration screens ----------------
-static void enterCalibration() {
+// Detection settings while calibrating.
+static radar::Config calibrationConfig() {
   radar::Config c = cfg;
   c.maxEventMs = 600000.0f;    // a car at steady speed is one long tone: don't discard it,
   c.noiseAlpha = 0.002f;       // and don't let the noise floor learn it as it approaches
   c.minMph = 10.0f;
-  est.begin(c);
+  c.snrDb = max(cfg.snrDb, kCalMinSnrDb);   // a car is a strong target: keep noise out
+  return c;
+}
+
+static void enterCalibration() {
+  est.begin(calibrationConfig());
   calibrator.begin(cfg.calibration);
   calStatus[0] = 0;
   screen = Screen::CalMeasure;

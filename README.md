@@ -259,6 +259,8 @@ Holding both buttons before entering a speed cancels without changing anything. 
 
 **How it handles the angle:** next to the gun the car is seen at an angle and reads low. Instead of throwing those readings away, the gun fits each run to the exact curve a car at constant speed makes as it passes, and gets the true speed and the distance to the car's path from that. In simulation this recovered a 0.4% carrier error to within 0.03% with the gun anywhere from 0.5 to 3 m from the path, and whether the car was seen from 15 m or 170 m away. At 5 m from the path it drifted to about 0.2%, which is why 3 m is the limit above.
 
+**How it handles stray readings:** calibration listens at 13 dB even when pitches use a lower threshold (`kCalMinSnrDb`), because a car is a strong target. Any noise that still gets through is thrown out before the fit. A car's reading changes smoothly, so readings are grouped into unbroken stretches, and only a stretch of at least 5 agreeing readings counts as the car. A lone stray can't start a run or show `too short`, can't pull the car's stretch off course, and can't hold a finished pass open. A stray that lands right on the car's stretch is dropped if it doesn't match its neighbours. In simulation, with strays in up to 10% of frames, every drive-by was still accepted once and the factor moved by at most 0.003%.
+
 **From a computer (Serial Monitor):**
 - `cal` shows the current factor.
 - `cal 0.9960` sets it directly.

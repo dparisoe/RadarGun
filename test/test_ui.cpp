@@ -80,6 +80,17 @@ int main(){
   pressBoth(2300);
   expect(screen==Screen::CalMeasure, "hold both 2 s enters calibration");
   printf("    screen: %s\n", oled.screen.c_str());
+  expect(cfg.snrDb == 11.0f && calibrationConfig().snrDb == kCalMinSnrDb && kCalMinSnrDb == 13.0f,
+         "calibration listens at 13 dB while pitches use 11 dB");
+  { const std::string before = oled.screen;   // a few stray readings with no car
+    const float strays[] = {87.3f, 23.9f, 61.0f, 112.4f, 44.4f};
+    for (int k = 0; k < 300; ++k) {
+      radar::Detection d;
+      if (k % 60 == 7) { d.valid = true; d.mph = strays[k / 60]; d.snrDb = 14; }
+      g_millis += 10; calibrationFrame(d);
+    }
+    expect(!calibrator.inRun() && calibrator.runs()==0 && calStatus[0]==0 && oled.screen==before,
+           "stray readings don't start a run or show 'too short'"); }
   driveBy(35.14);
   printf("    after a run: %s\n", oled.screen.c_str());
   expect(calibrator.runs()==1 && fabsf(calibrator.measuredMph()-35.14f) < 0.02f, "drive-by measured as 35.14 (angle removed)");

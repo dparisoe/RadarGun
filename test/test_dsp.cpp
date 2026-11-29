@@ -237,17 +237,19 @@ int main() {
           "car test: steady target tracked the whole time, average within 0.05 mph");
   }
 
-  printf("\nCar-test calibration (drive-by, 1.5 m off the beam line, module carrier +0.4%%):\n");
+  for (float calSnr : {13.0f, 11.0f}) {
+  printf("\nCar-test calibration at %.0f dB (drive-by, 1.5 m off the beam line, module carrier +0.4%%):\n", calSnr);
   {
     // x = car position along the road (gun at x=0, offset 1.5 m). Radial speed = v*|x|/r.
     // Echo amplitude falls as 1/r^2; clipped at the ADC rails.
-    auto driveBy = [](double mph, double x0, double x1, double wobbleMph, unsigned seed,
+    auto driveBy = [calSnr](double mph, double x0, double x1, double wobbleMph, unsigned seed,
                       Calibrator& cal, int& accepted, int& rejected, double offset = 1.5,
                       double ampK = 6000.0) {
       Config cfg;
       cfg.maxEventMs = 600000.0f;   // what the gun uses in calibration
       cfg.minMph = 10.0f;
       cfg.noiseAlpha = 0.002f;
+      cfg.snrDb = calSnr;
       static SpeedEstimator est;
       est.begin(cfg);
       std::mt19937 rng(seed);
@@ -334,6 +336,75 @@ int main() {
     driveBy(35, -80, 80, 1.5, 14, cal2, ok, bad);   // speed wobbling +/-1.5 mph
     printf("  wobbling speed: %d accepted, %d rejected (spread %.2f mph)\n", ok, bad, cal2.lastSpread());
     check(ok == 0 && bad == 1, "unsteady run rejected");
+  }
+  }
+
+  printf("\nCalibration with stray readings mixed in:\n");
+  {
+    // A drive-by as frame detections (35 mph x 1.004, 1.5 m offset, seen out to ~40 m
+    // each side), with random strays before, during and after it.
+    auto feedRun = [](Calibrator& c, int strays, unsigned seed, int& accepted, int& rejected, bool& flicker) {
+      std::mt19937 rng(seed);
+      std::uniform_real_distribution<float> any(10.0f, 130.0f);
+      std::uniform_int_distribution<int> pick(0, 999);
+      const double V = 35 * 1.004, tau = 1.5 / (V * 0.44704), t0 = 2.5;
+      const int frames = (int)(5.0 / (kFrameMs / 1000.0)) + 120;
+      for (int k = 0; k < frames; ++k) {
+        const double t = k * kFrameMs / 1000.0, dt = fabs(t - t0);
+        Detection d;
+        if (t > 0.6 && t < 4.4) {
+          const double sp = V * dt / sqrt(dt * dt + tau * tau);
+          d.valid = sp > 10.0;
+          d.mph = (float)sp;
+        }
+        if (pick(rng) < strays) { d.valid = true; d.mph = any(rng); }   // stray replaces this frame
+        if (t < 0.55 && d.valid && c.inRun()) flicker = true;           // strays alone must not start a run
+        const auto r = c.feed(d);
+        if (r == Calibrator::RunAccepted) ++accepted;
+        else if (r != Calibrator::None) ++rejected;
+      }
+    };
+    static Calibrator clean;
+    clean.begin(1.0f);
+    int a0 = 0, r0 = 0; bool fl0 = false;
+    feedRun(clean, 0, 1, a0, r0, fl0);
+    float fClean = 0;
+    clean.factorFor(35.0f, fClean);
+    printf("  no strays: %d accepted, factor %.5f\n", a0, fClean);
+    for (int strays : {20, 50, 100}) {        // per 1000 frames
+      int a = 0, r = 0, worst = 0; bool fl = false; float worstErr = 0;
+      for (unsigned seed = 1; seed <= 20; ++seed) {
+        static Calibrator c;
+        c.begin(1.0f);
+        int ai = 0, ri = 0;
+        feedRun(c, strays, 100 + seed, ai, ri, fl);
+        a += ai; r += ri;
+        float f = 0;
+        if (ai == 1 && c.factorFor(35.0f, f)) worstErr = fmaxf(worstErr, fabsf(f - fClean) / fClean);
+        else ++worst;
+      }
+      printf("  %3d strays per 1000 frames, 20 drive-bys: %d accepted, %d rejected, worst factor shift %.3f%%\n",
+             strays, a, r, 100 * worstErr);
+      char msg[96];
+      snprintf(msg, sizeof msg, "%d strays/1000 frames: every drive-by accepted once, factor within 0.05%%", strays);
+      check(a == 20 && r == 0 && worst == 0 && worstErr < 0.0005f && !fl, msg);
+    }
+    {
+      static Calibrator c;                    // strays only, no car: nothing at all happens
+      c.begin(1.0f);
+      std::mt19937 rng(9);
+      std::uniform_real_distribution<float> any(10.0f, 130.0f);
+      std::uniform_int_distribution<int> pick(0, 999);
+      int results = 0; bool started = false;
+      for (int k = 0; k < 6000; ++k) {        // ~1 minute
+        Detection d;
+        if (pick(rng) < 50) { d.valid = true; d.mph = any(rng); }
+        if (c.feed(d) != Calibrator::None) ++results;
+        started = started || c.inRun();
+      }
+      printf("  1 minute of strays alone: %d runs reported\n", results);
+      check(results == 0 && !started, "strays alone never start a run or show \"too short\"");
+    }
   }
 
   printf("\n%s\n", failures ? "SOME TESTS FAILED" : "All tests passed");
