@@ -1,5 +1,7 @@
 # DIY Baseball Radar Gun
 
+<p align="center"><img src="docs/photos/ready.jpg" alt="The finished radar gun: a black 3D-printed case with an OLED showing READY, and red ◀ and blue ▶ buttons" width="360"></p>
+
 A Teensy 4.0, a 24 GHz CW Doppler module, a two-stage op-amp, and an FFT.
 
 ```
@@ -15,6 +17,17 @@ Doppler at 24.125 GHz is **71.95 Hz per mph**: 90 mph → 6.48 kHz, and 130 mph 
 **Building one?** Follow the step-by-step [BUILD.md](BUILD.md).
 
 > **Safety and the law.** The gun transmits at 24 GHz the whole time it's powered. The CDM324 puts out only a few milliwatts, but don't hold it against your eye or point it at someone's face from close range, and switch it off when you're not measuring. In many countries the 24.00–24.25 GHz band is open to low-power devices like this one without a licence, but the rules vary, and adding a horn antenna raises the effective radiated power. Check your local rules before you use it. You build and use it at your own risk; see [LICENSE](LICENSE).
+
+## Photos
+
+The first finished gun.
+
+| | | |
+|---|---|---|
+| <img src="docs/photos/auto-mode.jpg" alt="Holding ◀ shows AUTO MODE" width="260"> | <img src="docs/photos/trigger-mode.jpg" alt="Holding ◀ again shows TRIGGER MODE" width="260"> | <img src="docs/photos/no-pitches.jpg" alt="Browsing with no pitches stored shows NO PITCHES" width="260"> |
+| Hold ◀ for 4 s: AUTO mode | Hold it again: TRIGGER mode | Browsing before any pitches |
+| <img src="docs/photos/back.jpg" alt="The plain radar window side of the case" width="260"> | <img src="docs/photos/side.jpg" alt="Side view of the case showing its depth" width="260"> | |
+| The radar window side: aim this at the pitch | Side view | |
 
 ## Parts
 
