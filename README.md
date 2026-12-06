@@ -14,6 +14,8 @@ Doppler at 24.125 GHz is **71.95 Hz per mph**: 90 mph → 6.48 kHz, and 130 mph 
 
 **Building one?** Follow the step-by-step [BUILD.md](BUILD.md).
 
+> **Safety and the law.** The gun transmits at 24 GHz the whole time it's powered. The CDM324 puts out only a few milliwatts, but don't hold it against your eye or point it at someone's face from close range, and switch it off when you're not measuring. In many countries the 24.00–24.25 GHz band is open to low-power devices like this one without a licence, but the rules vary, and adding a horn antenna raises the effective radiated power. Check your local rules before you use it. You build and use it at your own risk; see [LICENSE](LICENSE).
+
 ## Parts
 
 For prices and where to buy, see [shopping.md](shopping.md).
@@ -293,3 +295,7 @@ Ways to extend range, in order of payoff:
 ## Enclosure
 
 A 3D-printable case is in `enclosure/`. See `enclosure/README.md`.
+
+## License
+
+MIT, for everything in this repo: firmware, tests, tools, case files and docs. See [LICENSE](LICENSE).

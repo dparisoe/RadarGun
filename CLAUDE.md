@@ -5,13 +5,10 @@
 Any change that affects how the gun is built (parts, wiring, pins, case files, firmware options, calibration or test steps) must update all of these in the same piece of work:
 
 1. `BUILD.md` in this repo
-2. The Google Doc "RadarGun Build Guide":
-   https://docs.google.com/document/d/(removed)/edit
-   (document ID `(removed)`). Edit it in place with the Google Docs connector; never recreate it, so the link stays the same.
-3. `shopping.md` and `README.md` too, where the change touches parts or the circuit.
-4. `PRINTING.md` too, where the change touches the case files or print settings (it repeats BUILD.md step 1 for whoever prints the case).
+2. `shopping.md` and `README.md` too, where the change touches parts or the circuit.
+3. `PRINTING.md` too, where the change touches the case files or print settings (it repeats BUILD.md step 1 for whoever prints the case).
 
-The Google Doc follows BUILD.md section for section; keep their wording matched.
+`radar_gun/doppler_dsp.h`, `radar_gun/calibration.h` and `radar_gun/pitch_history.h` are copies of the top-level headers (Arduino only compiles files inside the sketch folder). Change both copies together; CI checks that they match.
 
 ## Tests
 
