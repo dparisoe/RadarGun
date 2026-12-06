@@ -4,6 +4,8 @@ This guide takes you from a bag of parts to a calibrated, handheld baseball rada
 
 You'll need to be comfortable soldering through-hole parts and using a multimeter. Each building step ends with a check, so a mistake shows up while it's still easy to find.
 
+**New to electronics?** Follow [docs/BEGINNER_LAYOUT.md](docs/BEGINNER_LAYOUT.md) alongside steps 3 to 6. It places every part hole by hole, with drawings of both sides of the board, and has the same checks. The first finished gun was built from it.
+
 Everything referred to here is in this repo: the firmware, the case files, [`shopping.md`](shopping.md) for parts, and [`README.md`](README.md) for the circuit details. A gun built from this guide works: see the photos in the README.
 
 ## Before you start
@@ -92,6 +94,8 @@ A few habits make the amplifier quieter:
 
 ## Step 4: Build the power section
 
+*Using the beginner layout? This is [Phase 1](docs/BEGINNER_LAYOUT.md#phase-1-sockets-and-ground-buildmd-step-41) and [Phase 2](docs/BEGINNER_LAYOUT.md#phase-2-power-buildmd-step-4).*
+
 Build and test the power first; everything else depends on clean 5 V, 3.3 V and 1.65 V rails. Keep the Teensy's printed pinout card handy, since its pins are referred to by name below.
 
 1. **Teensy sockets.** Solder the two 14-pin sockets to the perfboard. To fit the headers to the Teensy, push them into the sockets, sit the Teensy on top and solder its pins; it then lines up perfectly.
@@ -114,6 +118,8 @@ Build and test the power first; everything else depends on clean 5 V, 3.3 V and 
 Anything else: unplug and check the regulator's orientation and the capacitor polarities.
 
 ## Step 5: Build the amplifier
+
+*Using the beginner layout? This is [Phase 3](docs/BEGINNER_LAYOUT.md#phase-3-amplifier-buildmd-step-5).*
 
 The two op-amp stages take the radar's microvolt signal up by 61–81 dB and filter it to the 0.5–13 kHz speed band. Every stage idles at VREF (1.65 V), which is what the check at the end confirms.
 
@@ -145,6 +151,8 @@ The MCP6022 pins, notch at the top, counting anticlockwise from pin 1 (top left)
 A pin stuck near 0 V or 3.3 V means a wiring mistake in that stage, usually a feedback resistor on the wrong pin or a missing ground on C2 or C3.
 
 ## Step 6: Wire the radar, screen and buttons
+
+*Using the beginner layout? This is [Phase 4](docs/BEGINNER_LAYOUT.md#phase-4-radar-screen-and-buttons-buildmd-step-6).*
 
 Solder wires straight to each module's pins; Dupont connectors are too tall for the case. The radar sits just past the far end of the board, so its wires are short. The screen and buttons live in the lid, so theirs are about 8 cm to let the lid open.
 
