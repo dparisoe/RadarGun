@@ -4,7 +4,7 @@ This guide takes you from a bag of parts to a calibrated, handheld baseball rada
 
 You'll need to be comfortable soldering through-hole parts and using a multimeter. Each building step ends with a check, so a mistake shows up while it's still easy to find.
 
-Everything referred to here is in this repo: the firmware, the case files, [`shopping.md`](shopping.md) for parts, and [`README.md`](README.md) for the circuit details. The firmware and case have only been tested in simulation so far, so this is the first real build.
+Everything referred to here is in this repo: the firmware, the case files, [`shopping.md`](shopping.md) for parts, and [`README.md`](README.md) for the circuit details. A gun built from this guide works: see the photos in the README.
 
 ## Before you start
 
